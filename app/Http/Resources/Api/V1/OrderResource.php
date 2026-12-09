@@ -37,6 +37,8 @@ class OrderResource extends JsonResource
             ? $this->resource->shortOrderNumber()
             : $this->order_number;
 
+        $queuePosition = $this->activeQueuePosition();
+
         return [
             'id' => $this->id,
             'ulid' => $this->ulid,
@@ -47,7 +49,12 @@ class OrderResource extends JsonResource
             'status_group_label' => $status?->statusGroupLabel(),
             'company' => $this->whenLoaded('company', fn () => new CompanyResource($this->company)),
             'customer' => $this->whenLoaded('customer', fn () => new CustomerResource($this->customer)),
-            'customer_address' => $this->whenLoaded('customerAddress', fn () => new CustomerAddressResource($this->customerAddress)),
+            'customer_address' => $this->whenLoaded(
+                'customerAddress',
+                fn () => $this->customerAddress !== null
+                    ? new CustomerAddressResource($this->customerAddress)
+                    : null,
+            ),
             'technician' => $this->whenLoaded('technician', fn () => new TechnicianResource($this->technician)),
             'service_category' => $this->whenLoaded('serviceCategory', fn () => new ServiceCategoryResource($this->serviceCategory)),
             'service_problem' => $this->whenLoaded('serviceProblem', fn () => new ServiceProblemResource($this->serviceProblem)),
@@ -74,8 +81,8 @@ class OrderResource extends JsonResource
             'schedule_summary' => $this->scheduleSummary(),
             'inspection_paid_at' => $this->inspection_paid_at?->toIso8601String(),
             'assigned_at' => $this->assigned_at?->toIso8601String(),
-            'queue_position' => $this->queue_position !== null ? (int) $this->queue_position : null,
-            'queue_position_label' => $this->queue_position !== null
+            'queue_position' => $queuePosition,
+            'queue_position_label' => $queuePosition !== null
                 ? __('orders.queue.position_label')
                 : null,
             'inspection_paid_banner' => $this->inspectionPaymentBanner(),
@@ -225,6 +232,23 @@ class OrderResource extends JsonResource
             'name' => $user->localized('name') ?: $user->name,
             'role' => $role,
         ];
+    }
+
+    /**
+     * Dense rank 1..N for active-queue statuses only; null when completed/cancelled/expired/etc.
+     */
+    private function activeQueuePosition(): ?int
+    {
+        $status = $this->status;
+        if (! $status instanceof OrderStatus) {
+            return null;
+        }
+
+        if (! app(TechnicianQueueService::class)->isActiveQueueStatus($status)) {
+            return null;
+        }
+
+        return $this->queue_position !== null ? (int) $this->queue_position : null;
     }
 
     private function scheduledAtRelativeLabel(): ?string

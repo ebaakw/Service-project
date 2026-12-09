@@ -130,6 +130,7 @@ class TechnicianQueueTest extends TestCase
             'inspection_payment_status' => PaymentStatus::Paid,
             'queue_position' => 1,
             'estimated_duration_minutes' => 60,
+            'scheduled_at' => now()->subHour(),
             'assigned_at' => now()->subHours(2),
         ]);
 
@@ -250,5 +251,151 @@ class TechnicianQueueTest extends TestCase
         $service = app(TechnicianQueueService::class);
 
         $this->assertSame(45, $service->resolveJobDurationMinutes($technician->fresh(), $company));
+    }
+
+    public function test_reindex_assigns_unique_dense_positions_by_scheduled_at(): void
+    {
+        ['company' => $company, 'category' => $category, 'technician' => $technician] = $this->seedTechnician();
+
+        $later = Order::factory()->create([
+            'company_id' => $company->getKey(),
+            'technician_id' => $technician->getKey(),
+            'service_category_id' => $category->getKey(),
+            'status' => OrderStatus::Accepted,
+            'inspection_payment_status' => PaymentStatus::Paid,
+            'queue_position' => 1,
+            'scheduled_at' => now()->addHours(4),
+            'assigned_at' => now()->subHour(),
+            'estimated_duration_minutes' => 60,
+        ]);
+
+        $earlier = Order::factory()->create([
+            'company_id' => $company->getKey(),
+            'technician_id' => $technician->getKey(),
+            'service_category_id' => $category->getKey(),
+            'status' => OrderStatus::Assigned,
+            'inspection_payment_status' => PaymentStatus::Paid,
+            'queue_position' => 1,
+            'scheduled_at' => now()->addHour(),
+            'assigned_at' => now()->subMinutes(30),
+            'estimated_duration_minutes' => 60,
+        ]);
+
+        $noSchedule = Order::factory()->create([
+            'company_id' => $company->getKey(),
+            'technician_id' => $technician->getKey(),
+            'service_category_id' => $category->getKey(),
+            'status' => OrderStatus::Started,
+            'inspection_payment_status' => PaymentStatus::Paid,
+            'queue_position' => 1,
+            'scheduled_at' => null,
+            'assigned_at' => now()->subMinutes(10),
+            'estimated_duration_minutes' => 60,
+        ]);
+
+        /** @var TechnicianQueueService $queue */
+        $queue = app(TechnicianQueueService::class);
+        $queue->reindexActiveQueuePositions($technician);
+
+        $this->assertSame(1, (int) $earlier->fresh()->queue_position);
+        $this->assertSame(2, (int) $later->fresh()->queue_position);
+        $this->assertSame(3, (int) $noSchedule->fresh()->queue_position);
+
+        $positions = Order::query()
+            ->where('technician_id', $technician->getKey())
+            ->whereIn('status', array_map(
+                static fn (OrderStatus $s): string => $s->value,
+                $queue->activeQueueStatuses(),
+            ))
+            ->pluck('queue_position')
+            ->all();
+
+        $this->assertSame([1, 2, 3], collect($positions)->sort()->values()->all());
+        $this->assertCount(3, array_unique($positions));
+    }
+
+    public function test_leaving_queue_renumbers_remaining_active_orders(): void
+    {
+        ['company' => $company, 'category' => $category, 'technician' => $technician, 'technicianUser' => $technicianUser] = $this->seedTechnician();
+        $technician->forceFill(['is_accepting_orders' => false])->save();
+
+        $first = Order::factory()->create([
+            'company_id' => $company->getKey(),
+            'technician_id' => $technician->getKey(),
+            'service_category_id' => $category->getKey(),
+            'status' => OrderStatus::Assigned,
+            'inspection_payment_status' => PaymentStatus::Paid,
+            'queue_position' => 1,
+            'scheduled_at' => now()->addHour(),
+            'assigned_at' => now()->subHour(),
+            'estimated_duration_minutes' => 60,
+        ]);
+
+        $second = Order::factory()->create([
+            'company_id' => $company->getKey(),
+            'technician_id' => $technician->getKey(),
+            'service_category_id' => $category->getKey(),
+            'status' => OrderStatus::Accepted,
+            'inspection_payment_status' => PaymentStatus::Paid,
+            'queue_position' => 2,
+            'scheduled_at' => now()->addHours(2),
+            'assigned_at' => now()->subMinutes(30),
+            'estimated_duration_minutes' => 60,
+        ]);
+
+        Sanctum::actingAs($technicianUser);
+
+        $this->patchJson('/api/v1/technician/orders/'.$first->getKey().'/status', [
+            'status' => 'cancelled',
+            'cancellation_reason' => 'unavailable',
+        ])->assertOk();
+
+        $this->assertNull($first->fresh()->queue_position);
+        $this->assertSame(1, (int) $second->fresh()->queue_position);
+    }
+
+    public function test_waiting_list_queue_positions_match_scheduled_at_order_without_duplicates(): void
+    {
+        ['company' => $company, 'category' => $category, 'technician' => $technician, 'technicianUser' => $technicianUser] = $this->seedTechnician();
+
+        $later = Order::factory()->create([
+            'company_id' => $company->getKey(),
+            'technician_id' => $technician->getKey(),
+            'service_category_id' => $category->getKey(),
+            'status' => OrderStatus::Accepted,
+            'inspection_payment_status' => PaymentStatus::Paid,
+            'queue_position' => 9,
+            'scheduled_at' => now()->addHours(3),
+            'assigned_at' => now()->subHour(),
+            'estimated_duration_minutes' => 60,
+        ]);
+
+        $earlier = Order::factory()->create([
+            'company_id' => $company->getKey(),
+            'technician_id' => $technician->getKey(),
+            'service_category_id' => $category->getKey(),
+            'status' => OrderStatus::Assigned,
+            'inspection_payment_status' => PaymentStatus::Paid,
+            'queue_position' => 9,
+            'scheduled_at' => now()->addHour(),
+            'assigned_at' => now()->subMinutes(20),
+            'estimated_duration_minutes' => 60,
+        ]);
+
+        /** @var TechnicianQueueService $queue */
+        $queue = app(TechnicianQueueService::class);
+        $queue->reindexActiveQueuePositions($technician);
+
+        Sanctum::actingAs($technicianUser);
+
+        $rows = collect(
+            $this->getJson('/api/v1/technician/orders?scope=waiting')->assertOk()->json('data')
+        );
+
+        $this->assertSame(
+            [(int) $earlier->getKey(), (int) $later->getKey()],
+            $rows->pluck('id')->all(),
+        );
+        $this->assertSame([1, 2], $rows->pluck('queue_position')->all());
     }
 }

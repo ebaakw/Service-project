@@ -2,6 +2,7 @@
 
 namespace App\Http\Resources\Api\V1;
 
+use App\Services\Orders\TechnicianQueueService;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -38,6 +39,7 @@ class OrderOfferResource extends JsonResource
                         ? (int) $order->estimated_duration_minutes
                         : null,
                     'queue_position' => $order->queue_position !== null
+                        && app(TechnicianQueueService::class)->isActiveQueueStatus($order->status)
                         ? (int) $order->queue_position
                         : null,
                     'custom_problem_text' => $order->custom_problem_text,

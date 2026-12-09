@@ -97,8 +97,44 @@ class TechnicianOrderActionsTest extends TestCase
         $this->assertSame(__('orders.status_group.waiting'), $row['status_group_label']);
         $this->assertSame($ctx['customer']->getKey(), $row['customer']['id']);
         $this->assertSame('Customer Demo', $row['customer']['user']['name']);
+        $this->assertSame($ctx['address']->getKey(), $row['customer_address']['id']);
+        $this->assertArrayHasKey('full_address', $row['customer_address']);
+        $this->assertArrayHasKey('area', $row['customer_address']);
+        $this->assertArrayHasKey('avenue', $row['customer_address']);
+        $this->assertArrayHasKey('lat', $row['customer_address']);
+        $this->assertArrayHasKey('lng', $row['customer_address']);
         $this->assertContains('accepted', collect($row['allowed_next_statuses'])->pluck('value')->all());
         $this->assertNotContains('cancelled', collect($row['allowed_next_statuses'])->pluck('value')->all());
+    }
+
+    public function test_list_includes_null_customer_address_when_address_soft_deleted(): void
+    {
+        $ctx = $this->seedContext();
+
+        $order = Order::factory()->create([
+            'company_id' => $ctx['company']->getKey(),
+            'customer_id' => $ctx['customer']->getKey(),
+            'customer_address_id' => $ctx['address']->getKey(),
+            'technician_id' => $ctx['technician']->getKey(),
+            'service_category_id' => $ctx['category']->getKey(),
+            'status' => OrderStatus::Assigned,
+            'inspection_payment_status' => PaymentStatus::Paid,
+            'queue_position' => 1,
+            'estimated_duration_minutes' => 45,
+            'scheduled_at' => now()->addHour(),
+            'assigned_at' => now(),
+        ]);
+
+        $ctx['address']->delete();
+
+        Sanctum::actingAs($ctx['technicianUser']);
+
+        $row = collect($this->getJson('/api/v1/technician/orders')->assertOk()->json('data'))
+            ->firstWhere('id', $order->getKey());
+
+        $this->assertNotNull($row);
+        $this->assertArrayHasKey('customer_address', $row);
+        $this->assertNull($row['customer_address']);
     }
 
     public function test_show_returns_customer_address_and_histories_payload(): void
@@ -143,6 +179,14 @@ class TechnicianOrderActionsTest extends TestCase
             ->assertJsonPath('order.customer_address.id', $ctx['address']->getKey())
             ->assertJsonPath('order.customer_notes', 'Please call on arrival')
             ->assertJsonPath('order.estimated_duration_minutes', 60);
+
+        $addressPayload = $response->json('order.customer_address');
+        $this->assertIsArray($addressPayload);
+        $this->assertArrayHasKey('full_address', $addressPayload);
+        $this->assertArrayHasKey('avenue', $addressPayload);
+        $this->assertArrayHasKey('area', $addressPayload);
+        $this->assertArrayHasKey('lat', $addressPayload);
+        $this->assertArrayHasKey('lng', $addressPayload);
 
         $this->assertNotNull($response->json('order.scheduled_at'));
         $this->assertIsArray($response->json('order.allowed_next_statuses'));
@@ -226,7 +270,8 @@ class TechnicianOrderActionsTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.0.id', $offer->getKey())
             ->assertJsonPath('data.0.order.id', $order->getKey())
-            ->assertJsonPath('data.0.order.customer.id', $ctx['customer']->getKey());
+            ->assertJsonPath('data.0.order.customer.id', $ctx['customer']->getKey())
+            ->assertJsonPath('data.0.order.customer_address.id', $ctx['address']->getKey());
 
         $this->postJson('/api/v1/technician/order-offers/'.$offer->getKey().'/accept')
             ->assertOk()

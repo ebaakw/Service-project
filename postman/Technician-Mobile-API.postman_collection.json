@@ -1,1138 +1,1196 @@
 {
-    "info": {
-        "name": "Technician Mobile API (v1)",
-        "description": "# Technician Mobile API\n\nSource: `routes/api.php` under `/api/v1/technician`.\n\n## Flow\n1. Login (or demo-login for store review)\n2. Register FCM device + subscribe to `private-technician.{id}`\n3. **My Account statuses** via `GET/PATCH /me` (availability + accepting orders + default duration)\n4. Orders appear only after customer pays inspection fee\n5. **Orders list** `GET /orders?scope=waiting|completed|all` \u2014 server tabs + `period`/`date_from`/`date_to` on `scheduled_at` + Laravel pagination (`page`, `per_page` default 15). Default scope=`all` (legacy). Waiting sorted by `scheduled_at`; completed by `completed_at`.\n5b. **Per-order schedule + chat**: `PATCH /orders/{id}/schedule` and `GET|POST /orders/{id}/messages` (`schedule_note`, `schedule_summary`, `can_update_schedule`, `is_schedule_manual`). Account duration is NOT the order appointment.\n6. Show **Accept** when `can_accept=true` \u2192 `PATCH .../status` `{ \"status\": \"accepted\", \"estimated_duration_minutes\": 90 }`\n7. Drive next buttons from `allowed_next_statuses` / flags: `can_start_trip` \u2192 `technician_on_way` \u2192 `can_mark_arrived` \u2192 `arrived`\n8. Add price-list items + `POST .../request-payment` \u2192 `waiting_customer_payment`\n9. After customer accepts invoice + pays \u2192 status becomes `started`\n10. `PATCH` `{ \"status\": \"completed\" }` when done\n\n## My Account (\u062d\u0633\u0627\u0628\u064a)\nPreferred single endpoint for the account screen:\n- `GET /api/v1/technician/me` \u2192 current profile + `availability_options`\n- `PATCH /api/v1/technician/me` \u2192 update any of:\n  - `availability_status`: `offline` | `available` | `busy` | `on_break`\n  - `is_accepting_orders`: bool\n  - `estimated_job_duration_minutes`: default only (not per-order display)\n\nAlso available separately:\n- `PATCH /availability`\n- `PATCH /job-preferences`\n\n`availability_options` example:\n```json\n[\n  { \"value\": \"offline\", \"label\": \"\u063a\u064a\u0631 \u0645\u062a\u0635\u0644\" },\n  { \"value\": \"available\", \"label\": \"\u0645\u062a\u0627\u062d\" },\n  { \"value\": \"busy\", \"label\": \"\u0645\u0634\u063a\u0648\u0644\" },\n  { \"value\": \"on_break\", \"label\": \"\u0641\u064a \u0627\u0633\u062a\u0631\u0627\u062d\u0629\" }\n]\n```\n\n## UI status groups (`status_group`)\n| group | backend statuses | AR label |\n|---|---|---|\n| `waiting` | `assigned`, `accepted` | \u0641\u064a \u0627\u0644\u0627\u0646\u062a\u0638\u0627\u0631 |\n| `on_way` | `technician_on_way` | \u0641\u064a \u0627\u0644\u0637\u0631\u064a\u0642 |\n| `in_progress` | `arrived`, `waiting_customer_payment`, `started` | \u062c\u0627\u0631\u064a \u0627\u0644\u0639\u0645\u0644 |\n| `completed` | `completed` | \u062a\u0645 \u0627\u0644\u0627\u0646\u062a\u0647\u0627\u0621 |\n| `cancelled` | `cancelled`, `expired` | \u0645\u0644\u063a\u064a |\n\n## Order action fields (list + show)\n- `customer` (+ `user.name` / `phone`)\n- `scheduled_at`, `estimated_duration_minutes`, `schedule_note`, `schedule_summary`, `can_update_schedule`, `queue_position`\n- `status_group`, `status_group_label`\n- `can_accept`, `can_start_trip`, `can_mark_arrived`, `can_move_to_payment`, `can_complete`, `can_cancel`\n- `pending_offer_id` (secondary offer path)\n- `allowed_next_statuses[]`: `{ value, label, status_group, status_group_label }`\n\n## Show-only extras\n`customer_address`, `service_problem`, `items`, `payments`, `status_histories`, `intake_answers`\n\nResponse shape:\n- List: `{ data: [Order...], links, meta }`\n- Show / status: `{ order: { ... } }`\n- Me / update me: `{ user, technician, availability_options }`\n\n## Working-day ETA\nQueue wait also exposes `estimated_wait_working_days`, `estimated_busy_label`, `estimated_next_available_at`, `estimated_next_available_relative_label` (today / tomorrow / day after). Auto `scheduled_at` uses working days (480 min/day) not wall-clock minutes.\n\n## Defaults vs per-order duration\n`PATCH /me` or `/job-preferences` \u2192 technician default only. **Never** use `estimated_job_duration_minutes` to display an order \u2014 use `order.scheduled_at` + `order.estimated_duration_minutes`.\n\nCancel/reject blocked while `is_accepting_orders=true`.\n\n## Auth\nSanctum Bearer. Login returns `{ token, token_type, user, technician, availability_options }`.\nDemo: `POST /technician/demo-login` (when `TECHNICIAN_DEMO_LOGIN_ENABLED=true`).\nSeed: `technician-demo@example.test` / `password`",
-        "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  "info": {
+    "name": "Technician Mobile API (v1)",
+    "description": "# Technician Mobile API\n\nSource: `routes/api.php` under `/api/v1/technician`.\n\n## Flow\n1. Login (or demo-login for store review)\n2. Register FCM device + subscribe to `private-technician.{id}`\n3. **My Account statuses** via `GET/PATCH /me` (availability + accepting orders + default duration)\n4. Orders appear only after customer pays inspection fee\n5. **Orders list** `GET /orders?scope=waiting|completed|all` — server tabs + `period`/`date_from`/`date_to` on `scheduled_at` + Laravel pagination (`page`, `per_page` default 15). Default scope=`all` (legacy). Waiting sorted by `scheduled_at`; completed by `completed_at`.\n5b. **Per-order schedule + chat**: `PATCH /orders/{id}/schedule` and `GET|POST /orders/{id}/messages` (`schedule_note`, `schedule_summary`, `can_update_schedule`, `is_schedule_manual`). Account duration is NOT the order appointment.\n6. Show **Accept** when `can_accept=true` → `PATCH .../status` `{ \"status\": \"accepted\", \"estimated_duration_minutes\": 90 }`\n7. Drive next buttons from `allowed_next_statuses` / flags: `can_start_trip` → `technician_on_way` → `can_mark_arrived` → `arrived`\n8. Add price-list items + `POST .../request-payment` → `waiting_customer_payment`\n9. After customer accepts invoice + pays → status becomes `started`\n10. `PATCH` `{ \"status\": \"completed\" }` when done\n\n## My Account (حسابي)\nPreferred single endpoint for the account screen:\n- `GET /api/v1/technician/me` → current profile + `availability_options`\n- `PATCH /api/v1/technician/me` → update any of:\n  - `availability_status`: `offline` | `available` | `busy` | `on_break`\n  - `is_accepting_orders`: bool\n  - `estimated_job_duration_minutes`: default only (not per-order display)\n\nAlso available separately:\n- `PATCH /availability`\n- `PATCH /job-preferences`\n\n`availability_options` example:\n```json\n[\n  { \"value\": \"offline\", \"label\": \"غير متصل\" },\n  { \"value\": \"available\", \"label\": \"متاح\" },\n  { \"value\": \"busy\", \"label\": \"مشغول\" },\n  { \"value\": \"on_break\", \"label\": \"في استراحة\" }\n]\n```\n\n## UI status groups (`status_group`)\n| group | backend statuses | AR label |\n|---|---|---|\n| `waiting` | `assigned`, `accepted` | في الانتظار |\n| `on_way` | `technician_on_way` | في الطريق |\n| `in_progress` | `arrived`, `waiting_customer_payment`, `started` | جاري العمل |\n| `completed` | `completed` | تم الانتهاء |\n| `cancelled` | `cancelled`, `expired` | ملغي |\n\n## Order action fields (list + show)\n- `customer` (+ `user.name` / `phone`)\n- `scheduled_at`, `estimated_duration_minutes`, `schedule_note`, `schedule_summary`, `can_update_schedule`, `queue_position`\n- `status_group`, `status_group_label`\n- `can_accept`, `can_start_trip`, `can_mark_arrived`, `can_move_to_payment`, `can_complete`, `can_cancel`\n- `pending_offer_id` (secondary offer path)\n- `allowed_next_statuses[]`: `{ value, label, status_group, status_group_label }`\n\n## Show-only extras\n`customer_address`, `service_problem`, `items`, `payments`, `status_histories`, `intake_answers`\n\nResponse shape:\n- List: `{ data: [Order...], links, meta }`\n- Show / status: `{ order: { ... } }`\n- Me / update me: `{ user, technician, availability_options }`\n\n## Working-day ETA\nQueue wait also exposes `estimated_wait_working_days`, `estimated_busy_label`, `estimated_next_available_at`, `estimated_next_available_relative_label` (today / tomorrow / day after). Auto `scheduled_at` uses working days (480 min/day) not wall-clock minutes.\n\n## Defaults vs per-order duration\n`PATCH /me` or `/job-preferences` → technician default only. **Never** use `estimated_job_duration_minutes` to display an order — use `order.scheduled_at` + `order.estimated_duration_minutes`.\n\nCancel/reject blocked while `is_accepting_orders=true`.\n\n## Auth\nSanctum Bearer. Login returns `{ token, token_type, user, technician, availability_options }`.\nDemo: `POST /technician/demo-login` (when `TECHNICIAN_DEMO_LOGIN_ENABLED=true`).\nSeed: `technician-demo@example.test` / `password`",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://localhost"
     },
-    "variable": [
+    {
+      "key": "locale",
+      "value": "ar"
+    },
+    {
+      "key": "technician_email",
+      "value": "technician-demo@example.test"
+    },
+    {
+      "key": "technician_password",
+      "value": "password"
+    },
+    {
+      "key": "technician_token",
+      "value": ""
+    },
+    {
+      "key": "technician_id",
+      "value": ""
+    },
+    {
+      "key": "order_id",
+      "value": ""
+    },
+    {
+      "key": "offer_id",
+      "value": ""
+    },
+    {
+      "key": "item_id",
+      "value": ""
+    },
+    {
+      "key": "device_id",
+      "value": ""
+    },
+    {
+      "key": "company_price_item_id",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "Auth",
+      "item": [
         {
-            "key": "base_url",
-            "value": "http://localhost"
+          "name": "Login",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const j = pm.response.json();",
+                  "  pm.collectionVariables.set('technician_token', j.token);",
+                  "  if (j.technician && j.technician.id) pm.collectionVariables.set('technician_id', String(j.technician.id));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{locale}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{technician_email}}\",\n  \"password\": \"{{technician_password}}\"\n}"
+            },
+            "url": "{{base_url}}/api/v1/technician/login",
+            "description": "Real technician account (created from company dashboard).\n\nResponse includes `technician.availability_status`, `is_accepting_orders`, `estimated_job_duration_minutes` (defaults only), queue snapshot fields, and `availability_options` for the account picker."
+          }
         },
         {
-            "key": "locale",
-            "value": "ar"
+          "name": "Demo login (store review)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const j = pm.response.json();",
+                  "  pm.collectionVariables.set('technician_token', j.token);",
+                  "  if (j.technician && j.technician.id) pm.collectionVariables.set('technician_id', String(j.technician.id));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{locale}}"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/technician/demo-login",
+            "description": "No body. Uses TECHNICIAN_DEMO_EMAIL/PASSWORD. Returns 404 when disabled."
+          }
         },
         {
-            "key": "technician_email",
-            "value": "technician-demo@example.test"
+          "name": "Me",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{locale}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{technician_token}}"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/technician/me",
+            "description": "Account screen bootstrap.\n\nResponse:\n```json\n{\n  \"user\": { },\n  \"technician\": {\n    \"availability_status\": \"available\",\n    \"availability_status_label\": \"متاح\",\n    \"is_accepting_orders\": true,\n    \"estimated_job_duration_minutes\": 60,\n    \"queued_orders_count\": 0,\n    \"estimated_wait_minutes\": 0,\n    \"estimated_wait_label\": \"...\"\n  },\n  \"availability_options\": [\n    { \"value\": \"offline\", \"label\": \"غير متصل\" },\n    { \"value\": \"available\", \"label\": \"متاح\" },\n    { \"value\": \"busy\", \"label\": \"مشغول\" },\n    { \"value\": \"on_break\", \"label\": \"في استراحة\" }\n  ]\n}\n```\n\n`estimated_job_duration_minutes` is a default for settings/queue math — not for displaying a specific order.\n\nQueue snapshot may include estimated_wait_working_days, estimated_busy_label, estimated_next_available_at, estimated_next_available_relative_label."
+          }
         },
         {
-            "key": "technician_password",
-            "value": "password"
+          "name": "Update me (account statuses)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{locale}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{technician_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"availability_status\": \"available\",\n  \"is_accepting_orders\": true,\n  \"estimated_job_duration_minutes\": 90\n}"
+            },
+            "url": "{{base_url}}/api/v1/technician/me",
+            "description": "**Preferred for My Account (حسابي).** Update any combination of:\n- `availability_status`: `offline` | `available` | `busy` | `on_break`\n- `is_accepting_orders`: bool (while true, cancel of assigned orders is blocked)\n- `estimated_job_duration_minutes`: technician default only (1–10080), nullable to clear\n\nAt least one field required. Response same shape as GET `/me` including refreshed `availability_options`.\n\nExamples:\n- Available: `{ \"availability_status\": \"available\" }`\n- Busy: `{ \"availability_status\": \"busy\" }`\n- Stop receiving orders: `{ \"is_accepting_orders\": false }`"
+          }
         },
         {
-            "key": "technician_token",
-            "value": ""
-        },
-        {
-            "key": "technician_id",
-            "value": ""
-        },
-        {
-            "key": "order_id",
-            "value": ""
-        },
-        {
-            "key": "offer_id",
-            "value": ""
-        },
-        {
-            "key": "item_id",
-            "value": ""
-        },
-        {
-            "key": "device_id",
-            "value": ""
-        },
-        {
-            "key": "company_price_item_id",
-            "value": ""
+          "name": "Logout",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{technician_token}}"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/technician/logout"
+          }
         }
-    ],
-    "item": [
+      ]
+    },
+    {
+      "name": "Presence & Devices",
+      "item": [
         {
-            "name": "Auth",
-            "item": [
-                {
-                    "name": "Login",
-                    "event": [
-                        {
-                            "listen": "test",
-                            "script": {
-                                "exec": [
-                                    "if (pm.response.code === 200) {",
-                                    "  const j = pm.response.json();",
-                                    "  pm.collectionVariables.set('technician_token', j.token);",
-                                    "  if (j.technician && j.technician.id) pm.collectionVariables.set('technician_id', String(j.technician.id));",
-                                    "}"
-                                ]
-                            }
-                        }
-                    ],
-                    "request": {
-                        "method": "POST",
-                        "header": [
-                            {
-                                "key": "Accept",
-                                "value": "application/json"
-                            },
-                            {
-                                "key": "Accept-Language",
-                                "value": "{{locale}}"
-                            },
-                            {
-                                "key": "Content-Type",
-                                "value": "application/json"
-                            }
-                        ],
-                        "body": {
-                            "mode": "raw",
-                            "raw": "{\n  \"email\": \"{{technician_email}}\",\n  \"password\": \"{{technician_password}}\"\n}"
-                        },
-                        "url": "{{base_url}}/api/v1/technician/login",
-                        "description": "Real technician account (created from company dashboard).\n\nResponse includes `technician.availability_status`, `is_accepting_orders`, `estimated_job_duration_minutes` (defaults only), queue snapshot fields, and `availability_options` for the account picker."
-                    }
-                },
-                {
-                    "name": "Demo login (store review)",
-                    "event": [
-                        {
-                            "listen": "test",
-                            "script": {
-                                "exec": [
-                                    "if (pm.response.code === 200) {",
-                                    "  const j = pm.response.json();",
-                                    "  pm.collectionVariables.set('technician_token', j.token);",
-                                    "  if (j.technician && j.technician.id) pm.collectionVariables.set('technician_id', String(j.technician.id));",
-                                    "}"
-                                ]
-                            }
-                        }
-                    ],
-                    "request": {
-                        "method": "POST",
-                        "header": [
-                            {
-                                "key": "Accept",
-                                "value": "application/json"
-                            },
-                            {
-                                "key": "Accept-Language",
-                                "value": "{{locale}}"
-                            }
-                        ],
-                        "url": "{{base_url}}/api/v1/technician/demo-login",
-                        "description": "No body. Uses TECHNICIAN_DEMO_EMAIL/PASSWORD. Returns 404 when disabled."
-                    }
-                },
-                {
-                    "name": "Me",
-                    "request": {
-                        "method": "GET",
-                        "header": [
-                            {
-                                "key": "Accept",
-                                "value": "application/json"
-                            },
-                            {
-                                "key": "Accept-Language",
-                                "value": "{{locale}}"
-                            },
-                            {
-                                "key": "Authorization",
-                                "value": "Bearer {{technician_token}}"
-                            }
-                        ],
-                        "url": "{{base_url}}/api/v1/technician/me",
-                        "description": "Account screen bootstrap.\n\nResponse:\n```json\n{\n  \"user\": { },\n  \"technician\": {\n    \"availability_status\": \"available\",\n    \"availability_status_label\": \"\u0645\u062a\u0627\u062d\",\n    \"is_accepting_orders\": true,\n    \"estimated_job_duration_minutes\": 60,\n    \"queued_orders_count\": 0,\n    \"estimated_wait_minutes\": 0,\n    \"estimated_wait_label\": \"...\"\n  },\n  \"availability_options\": [\n    { \"value\": \"offline\", \"label\": \"\u063a\u064a\u0631 \u0645\u062a\u0635\u0644\" },\n    { \"value\": \"available\", \"label\": \"\u0645\u062a\u0627\u062d\" },\n    { \"value\": \"busy\", \"label\": \"\u0645\u0634\u063a\u0648\u0644\" },\n    { \"value\": \"on_break\", \"label\": \"\u0641\u064a \u0627\u0633\u062a\u0631\u0627\u062d\u0629\" }\n  ]\n}\n```\n\n`estimated_job_duration_minutes` is a default for settings/queue math \u2014 not for displaying a specific order.\n\nQueue snapshot may include estimated_wait_working_days, estimated_busy_label, estimated_next_available_at, estimated_next_available_relative_label."
-                    }
-                },
-                {
-                    "name": "Update me (account statuses)",
-                    "request": {
-                        "method": "PATCH",
-                        "header": [
-                            {
-                                "key": "Accept",
-                                "value": "application/json"
-                            },
-                            {
-                                "key": "Accept-Language",
-                                "value": "{{locale}}"
-                            },
-                            {
-                                "key": "Content-Type",
-                                "value": "application/json"
-                            },
-                            {
-                                "key": "Authorization",
-                                "value": "Bearer {{technician_token}}"
-                            }
-                        ],
-                        "body": {
-                            "mode": "raw",
-                            "raw": "{\n  \"availability_status\": \"available\",\n  \"is_accepting_orders\": true,\n  \"estimated_job_duration_minutes\": 90\n}"
-                        },
-                        "url": "{{base_url}}/api/v1/technician/me",
-                        "description": "**Preferred for My Account (\u062d\u0633\u0627\u0628\u064a).** Update any combination of:\n- `availability_status`: `offline` | `available` | `busy` | `on_break`\n- `is_accepting_orders`: bool (while true, cancel of assigned orders is blocked)\n- `estimated_job_duration_minutes`: technician default only (1\u201310080), nullable to clear\n\nAt least one field required. Response same shape as GET `/me` including refreshed `availability_options`.\n\nExamples:\n- Available: `{ \"availability_status\": \"available\" }`\n- Busy: `{ \"availability_status\": \"busy\" }`\n- Stop receiving orders: `{ \"is_accepting_orders\": false }`"
-                    }
-                },
-                {
-                    "name": "Logout",
-                    "request": {
-                        "method": "POST",
-                        "header": [
-                            {
-                                "key": "Accept",
-                                "value": "application/json"
-                            },
-                            {
-                                "key": "Authorization",
-                                "value": "Bearer {{technician_token}}"
-                            }
-                        ],
-                        "url": "{{base_url}}/api/v1/technician/logout"
-                    }
-                }
-            ]
+          "name": "Update availability",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{locale}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{technician_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"availability_status\": \"busy\"\n}"
+            },
+            "url": "{{base_url}}/api/v1/technician/availability",
+            "description": "Dedicated availability endpoint (also covered by `PATCH /me`).\n\nValues: `offline` | `available` | `busy` | `on_break`.\n\nResponse: `{ technician, availability_options }`."
+          }
         },
         {
-            "name": "Presence & Devices",
-            "item": [
-                {
-                    "name": "Update availability",
-                    "request": {
-                        "method": "PATCH",
-                        "header": [
-                            {
-                                "key": "Accept",
-                                "value": "application/json"
-                            },
-                            {
-                                "key": "Accept-Language",
-                                "value": "{{locale}}"
-                            },
-                            {
-                                "key": "Content-Type",
-                                "value": "application/json"
-                            },
-                            {
-                                "key": "Authorization",
-                                "value": "Bearer {{technician_token}}"
-                            }
-                        ],
-                        "body": {
-                            "mode": "raw",
-                            "raw": "{\n  \"availability_status\": \"busy\"\n}"
-                        },
-                        "url": "{{base_url}}/api/v1/technician/availability",
-                        "description": "Dedicated availability endpoint (also covered by `PATCH /me`).\n\nValues: `offline` | `available` | `busy` | `on_break`.\n\nResponse: `{ technician, availability_options }`."
-                    }
-                },
-                {
-                    "name": "Set available",
-                    "request": {
-                        "method": "PATCH",
-                        "header": [
-                            {
-                                "key": "Accept",
-                                "value": "application/json"
-                            },
-                            {
-                                "key": "Accept-Language",
-                                "value": "{{locale}}"
-                            },
-                            {
-                                "key": "Content-Type",
-                                "value": "application/json"
-                            },
-                            {
-                                "key": "Authorization",
-                                "value": "Bearer {{technician_token}}"
-                            }
-                        ],
-                        "body": {
-                            "mode": "raw",
-                            "raw": "{\n  \"availability_status\": \"available\"\n}"
-                        },
-                        "url": "{{base_url}}/api/v1/technician/availability",
-                        "description": "Shortcut example: set status to \u0645\u062a\u0627\u062d."
-                    }
-                },
-                {
-                    "name": "Set on break",
-                    "request": {
-                        "method": "PATCH",
-                        "header": [
-                            {
-                                "key": "Accept",
-                                "value": "application/json"
-                            },
-                            {
-                                "key": "Accept-Language",
-                                "value": "{{locale}}"
-                            },
-                            {
-                                "key": "Content-Type",
-                                "value": "application/json"
-                            },
-                            {
-                                "key": "Authorization",
-                                "value": "Bearer {{technician_token}}"
-                            }
-                        ],
-                        "body": {
-                            "mode": "raw",
-                            "raw": "{\n  \"availability_status\": \"on_break\"\n}"
-                        },
-                        "url": "{{base_url}}/api/v1/technician/availability",
-                        "description": "Shortcut example: set status to \u0641\u064a \u0627\u0633\u062a\u0631\u0627\u062d\u0629."
-                    }
-                },
-                {
-                    "name": "Update job preferences",
-                    "request": {
-                        "method": "PATCH",
-                        "header": [
-                            {
-                                "key": "Accept",
-                                "value": "application/json"
-                            },
-                            {
-                                "key": "Accept-Language",
-                                "value": "{{locale}}"
-                            },
-                            {
-                                "key": "Content-Type",
-                                "value": "application/json"
-                            },
-                            {
-                                "key": "Authorization",
-                                "value": "Bearer {{technician_token}}"
-                            }
-                        ],
-                        "body": {
-                            "mode": "raw",
-                            "raw": "{\n  \"is_accepting_orders\": true,\n  \"estimated_job_duration_minutes\": 90\n}"
-                        },
-                        "url": "{{base_url}}/api/v1/technician/job-preferences",
-                        "description": "Dedicated preferences endpoint (also covered by `PATCH /me`).\n\nTechnician **defaults** only:\n- `is_accepting_orders`: while true, cancel of assigned work is blocked (mandatory accept).\n- `estimated_job_duration_minutes`: stamped onto **new** queue orders if they have no duration yet.\n\nPer-order display must use `order.estimated_duration_minutes` + `order.scheduled_at`.\n\nPrefer `PATCH /me` from the account screen when updating availability + preferences together."
-                    }
-                },
-                {
-                    "name": "Update location",
-                    "request": {
-                        "method": "PATCH",
-                        "header": [
-                            {
-                                "key": "Accept",
-                                "value": "application/json"
-                            },
-                            {
-                                "key": "Content-Type",
-                                "value": "application/json"
-                            },
-                            {
-                                "key": "Authorization",
-                                "value": "Bearer {{technician_token}}"
-                            }
-                        ],
-                        "body": {
-                            "mode": "raw",
-                            "raw": "{\n  \"lat\": 29.375859,\n  \"lng\": 47.977405\n}"
-                        },
-                        "url": "{{base_url}}/api/v1/technician/location"
-                    }
-                },
-                {
-                    "name": "Register device",
-                    "event": [
-                        {
-                            "listen": "test",
-                            "script": {
-                                "exec": [
-                                    "if (pm.response.code === 200 || pm.response.code === 201) {",
-                                    "  const j = pm.response.json();",
-                                    "  const id = (j.data && j.data.id) || j.id || (j.device && j.device.id);",
-                                    "  if (id) pm.collectionVariables.set('device_id', String(id));",
-                                    "}"
-                                ]
-                            }
-                        }
-                    ],
-                    "request": {
-                        "method": "POST",
-                        "header": [
-                            {
-                                "key": "Accept",
-                                "value": "application/json"
-                            },
-                            {
-                                "key": "Content-Type",
-                                "value": "application/json"
-                            },
-                            {
-                                "key": "Authorization",
-                                "value": "Bearer {{technician_token}}"
-                            }
-                        ],
-                        "body": {
-                            "mode": "raw",
-                            "raw": "{\n  \"device_type\": \"android\",\n  \"fcm_token\": \"demo-fcm-token\",\n  \"device_name\": \"Postman\",\n  \"app_version\": \"1.0.0\"\n}"
-                        },
-                        "url": "{{base_url}}/api/v1/technician/devices"
-                    }
-                },
-                {
-                    "name": "Delete device",
-                    "request": {
-                        "method": "DELETE",
-                        "header": [
-                            {
-                                "key": "Accept",
-                                "value": "application/json"
-                            },
-                            {
-                                "key": "Authorization",
-                                "value": "Bearer {{technician_token}}"
-                            }
-                        ],
-                        "url": "{{base_url}}/api/v1/technician/devices/{{device_id}}"
-                    }
-                },
-                {
-                    "name": "Broadcasting auth",
-                    "request": {
-                        "method": "POST",
-                        "header": [
-                            {
-                                "key": "Accept",
-                                "value": "application/json"
-                            },
-                            {
-                                "key": "Content-Type",
-                                "value": "application/json"
-                            },
-                            {
-                                "key": "Authorization",
-                                "value": "Bearer {{technician_token}}"
-                            }
-                        ],
-                        "body": {
-                            "mode": "raw",
-                            "raw": "{\n  \"socket_id\": \"1234.5678\",\n  \"channel_name\": \"private-technician.{{technician_id}}\"\n}"
-                        },
-                        "url": "{{base_url}}/api/broadcasting/auth",
-                        "description": "Subscribe to `private-technician.{id}`. Events: order.awaiting-accept, order.status-changed, offer.created."
-                    }
-                }
-            ]
+          "name": "Set available",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{locale}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{technician_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"availability_status\": \"available\"\n}"
+            },
+            "url": "{{base_url}}/api/v1/technician/availability",
+            "description": "Shortcut example: set status to متاح."
+          }
         },
         {
-            "name": "Offers",
-            "item": [
-                {
-                    "name": "List order offers",
-                    "event": [
-                        {
-                            "listen": "test",
-                            "script": {
-                                "exec": [
-                                    "if (pm.response.code === 200) {",
-                                    "  const data = pm.response.json().data || [];",
-                                    "  const open = data.find(o => o.status === 'offered') || data[0];",
-                                    "  if (open && open.id) pm.collectionVariables.set('offer_id', String(open.id));",
-                                    "  if (open && open.order_id) pm.collectionVariables.set('order_id', String(open.order_id));",
-                                    "}"
-                                ]
-                            }
-                        }
-                    ],
-                    "request": {
-                        "method": "GET",
-                        "header": [
-                            {
-                                "key": "Accept",
-                                "value": "application/json"
-                            },
-                            {
-                                "key": "Accept-Language",
-                                "value": "{{locale}}"
-                            },
-                            {
-                                "key": "Authorization",
-                                "value": "Bearer {{technician_token}}"
-                            }
-                        ],
-                        "url": "{{base_url}}/api/v1/technician/order-offers",
-                        "description": "Secondary path (`searching_technician`).\n\nEach offer now includes nested `order` summary:\n- `id`, `order_number`, `status`, `status_group`, `status_group_label`\n- `scheduled_at`, `estimated_duration_minutes`, `queue_position`\n- `customer`, `customer_address`, `service_category`, `company`\n- `custom_problem_text`, `customer_notes`\n\nAccept via `POST .../accept` \u2192 order becomes `assigned` + enqueued (`queue_position` + `scheduled_at`)."
-                    }
-                },
-                {
-                    "name": "Accept offer",
-                    "event": [
-                        {
-                            "listen": "test",
-                            "script": {
-                                "exec": [
-                                    "if (pm.response.code === 200) {",
-                                    "  const j = pm.response.json();",
-                                    "  if (j.order_id) pm.collectionVariables.set('order_id', String(j.order_id));",
-                                    "  if (j.data && j.data.id) pm.collectionVariables.set('offer_id', String(j.data.id));",
-                                    "}"
-                                ]
-                            }
-                        }
-                    ],
-                    "request": {
-                        "method": "POST",
-                        "header": [
-                            {
-                                "key": "Accept",
-                                "value": "application/json"
-                            },
-                            {
-                                "key": "Accept-Language",
-                                "value": "{{locale}}"
-                            },
-                            {
-                                "key": "Authorization",
-                                "value": "Bearer {{technician_token}}"
-                            }
-                        ],
-                        "url": "{{base_url}}/api/v1/technician/order-offers/{{offer_id}}/accept",
-                        "description": "Assigns technician, transitions order to `assigned`, enqueues with `scheduled_at` + duration.\n\nJob-level accept is still a separate step: `PATCH .../orders/{id}/status` with `accepted` when `can_accept=true`.\n\nResponse: `{ data: OrderOfferResource, order_id }`."
-                    }
-                },
-                {
-                    "name": "Reject offer",
-                    "request": {
-                        "method": "POST",
-                        "header": [
-                            {
-                                "key": "Accept",
-                                "value": "application/json"
-                            },
-                            {
-                                "key": "Accept-Language",
-                                "value": "{{locale}}"
-                            },
-                            {
-                                "key": "Content-Type",
-                                "value": "application/json"
-                            },
-                            {
-                                "key": "Authorization",
-                                "value": "Bearer {{technician_token}}"
-                            }
-                        ],
-                        "body": {
-                            "mode": "raw",
-                            "raw": "{\n  \"response_note\": \"Busy\"\n}"
-                        },
-                        "url": "{{base_url}}/api/v1/technician/order-offers/{{offer_id}}/reject",
-                        "description": "Optional `response_note`. Does not auto-reassign."
-                    }
-                }
-            ]
+          "name": "Set on break",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{locale}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{technician_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"availability_status\": \"on_break\"\n}"
+            },
+            "url": "{{base_url}}/api/v1/technician/availability",
+            "description": "Shortcut example: set status to في استراحة."
+          }
         },
         {
-            "name": "Orders",
-            "item": [
-                {
-                    "name": "List orders (work queue)",
-                    "event": [
-                        {
-                            "listen": "test",
-                            "script": {
-                                "exec": [
-                                    "if (pm.response.code === 200) {",
-                                    "  const data = pm.response.json().data || [];",
-                                    "  const accept = data.find(o => o.can_accept === true);",
-                                    "  const withOffer = data.find(o => o.pending_offer_id);",
-                                    "  const pick = accept || withOffer || data[0];",
-                                    "  if (pick && pick.id) pm.collectionVariables.set('order_id', String(pick.id));",
-                                    "  if (pick && pick.pending_offer_id) pm.collectionVariables.set('offer_id', String(pick.pending_offer_id));",
-                                    "}"
-                                ]
-                            }
-                        }
-                    ],
-                    "request": {
-                        "method": "GET",
-                        "header": [
-                            {
-                                "key": "Accept",
-                                "value": "application/json"
-                            },
-                            {
-                                "key": "Accept-Language",
-                                "value": "{{locale}}"
-                            },
-                            {
-                                "key": "Authorization",
-                                "value": "Bearer {{technician_token}}"
-                            }
-                        ],
-                        "url": {
-                            "raw": "{{base_url}}/api/v1/technician/orders?scope=waiting&period=today&page=1&per_page=15",
-                            "host": [
-                                "{{base_url}}"
-                            ],
-                            "path": [
-                                "api",
-                                "v1",
-                                "technician",
-                                "orders"
-                            ],
-                            "query": [
-                                {
-                                    "key": "scope",
-                                    "value": "waiting",
-                                    "description": "waiting | completed | all (default all)"
-                                },
-                                {
-                                    "key": "period",
-                                    "value": "today",
-                                    "description": "today | tomorrow | this_week | this_month \u2014 filters scheduled_at; overrides date_from/date_to"
-                                },
-                                {
-                                    "key": "date_from",
-                                    "value": "",
-                                    "description": "YYYY-MM-DD inclusive start (ignored if period set)",
-                                    "disabled": true
-                                },
-                                {
-                                    "key": "date_to",
-                                    "value": "",
-                                    "description": "YYYY-MM-DD inclusive end (ignored if period set)",
-                                    "disabled": true
-                                },
-                                {
-                                    "key": "page",
-                                    "value": "1",
-                                    "description": "Laravel page (\u2265 1)"
-                                },
-                                {
-                                    "key": "per_page",
-                                    "value": "15",
-                                    "description": "Default 15, max 50"
-                                }
-                            ]
-                        },
-                        "description": "Technician work list with server-side tabs, date filter, and Laravel pagination.\n\n## Query params\n| Param | Values | Notes |\n|---|---|---|\n| `scope` | `waiting` \\| `completed` \\| `all` | Default **`all`** when omitted (legacy-compatible: every paid/assigned-or-offered order for this technician). |\n| `period` | `today` \\| `tomorrow` \\| `this_week` \\| `this_month` | Filters on `scheduled_at` using `config(app.timezone)`. **Wins over** `date_from`/`date_to` if both are sent. |\n| `date_from` / `date_to` | `YYYY-MM-DD` | Custom inclusive range on `scheduled_at` (app timezone start/end of day). Ignored when `period` is set. |\n| `page` | integer \u2265 1 | Laravel page. |\n| `per_page` | 1\u201350 | Default **15**, max **50**. |\n\n## Scope rules (do not mix tabs)\n- **waiting** = active non-finished work: `assigned`, `accepted`, `technician_on_way`, `arrived`, `waiting_customer_payment`, `started` (status_group \u2208 waiting / on_way / in_progress). Includes `accepted`. Excludes `completed`, `cancelled`, `expired`.\n- **completed** = `status=completed` only. Never includes `accepted` or other active statuses. Never includes cancelled/expired.\n- **all** = no status filter (default).\n\n## Sorting\n- waiting: `scheduled_at` ASC, nulls last, then `id`.\n- completed: `completed_at` DESC (nulls last), then `scheduled_at` DESC, then `updated_at`/`id` DESC.\n- all: legacy queue order \u2014 `queue_position` ASC (nulls last), `assigned_at`, `id` DESC.\n\n## Date / null scheduled_at\nOrders with `scheduled_at = null` are **excluded** whenever `period` or date range is applied (they match no calendar day).\n\n## Response shape (always paginated)\n```json\n{\n  \"data\": [\n    {\n      \"id\": 12,\n      \"order_number\": \"12\",\n      \"status\": \"accepted\",\n      \"status_label\": \"...\",\n      \"status_group\": \"waiting\",\n      \"status_group_label\": \"...\",\n      \"scheduled_at\": \"2026-03-10T09:30:00+00:00\",\n      \"estimated_duration_minutes\": 60,\n      \"queue_position\": 1,\n      \"customer\": { \"id\": 1, \"user\": { \"name\": \"...\", \"phone\": \"...\" } },\n      \"total_amount\": \"0.000\",\n      \"can_accept\": false,\n      \"can_start_trip\": true\n    }\n  ],\n  \"links\": { \"first\": \"...\", \"last\": \"...\", \"prev\": null, \"next\": \"...\" },\n  \"meta\": { \"current_page\": 1, \"last_page\": 1, \"per_page\": 15, \"total\": 1, \"from\": 1, \"to\": 1 }\n}\n```\n\n`status` and `status_group` stay consistent: `accepted` \u2192 `status_group=waiting` (never completed).\n\n## Example URLs\n- Waiting today: `GET /api/v1/technician/orders?scope=waiting&period=today&page=1`\n- Completed this month: `GET /api/v1/technician/orders?scope=completed&period=this_month`\n- Waiting custom range page 2: `GET /api/v1/technician/orders?scope=waiting&date_from=2026-03-01&date_to=2026-03-15&page=2`\n- Default (all, page 1, per_page 15): `GET /api/v1/technician/orders`\n\nUI: show Accept when `can_accept === true`. Wire tabs to `scope=waiting` / `scope=completed` with `useInfiniteQuery` on `meta`/`links`."
-                    },
-                    "response": [
-                        {
-                            "name": "Waiting page \u2014 accepted included",
-                            "originalRequest": {
-                                "method": "GET",
-                                "header": [
-                                    {
-                                        "key": "Accept",
-                                        "value": "application/json"
-                                    },
-                                    {
-                                        "key": "Authorization",
-                                        "value": "Bearer {{technician_token}}"
-                                    }
-                                ],
-                                "url": "{{base_url}}/api/v1/technician/orders?scope=waiting&period=today&page=1&per_page=15"
-                            },
-                            "status": "OK",
-                            "code": 200,
-                            "_postman_previewlanguage": "json",
-                            "header": [
-                                {
-                                    "key": "Content-Type",
-                                    "value": "application/json"
-                                }
-                            ],
-                            "body": "{\n    \"data\": [\n        {\n            \"id\": 12,\n            \"order_number\": \"12\",\n            \"status\": \"accepted\",\n            \"status_label\": \"Accepted\",\n            \"status_group\": \"waiting\",\n            \"status_group_label\": \"Waiting\",\n            \"scheduled_at\": \"2026-03-10T09:30:00+00:00\",\n            \"estimated_duration_minutes\": 60,\n            \"queue_position\": 1,\n            \"customer\": {\n                \"id\": 1,\n                \"user\": {\n                    \"name\": \"Customer Demo\",\n                    \"phone\": \"+96550000000\"\n                }\n            },\n            \"total_amount\": \"0.000\",\n            \"can_accept\": false,\n            \"can_start_trip\": true\n        }\n    ],\n    \"links\": {\n        \"first\": \"{{base_url}}/api/v1/technician/orders?scope=waiting&period=today&page=1\",\n        \"last\": \"{{base_url}}/api/v1/technician/orders?scope=waiting&period=today&page=1\",\n        \"prev\": null,\n        \"next\": null\n    },\n    \"meta\": {\n        \"current_page\": 1,\n        \"last_page\": 1,\n        \"per_page\": 15,\n        \"total\": 1,\n        \"from\": 1,\n        \"to\": 1\n    }\n}"
-                        }
-                    ]
-                },
-                {
-                    "name": "Show order",
-                    "event": [
-                        {
-                            "listen": "test",
-                            "script": {
-                                "exec": [
-                                    "if (pm.response.code === 200) {",
-                                    "  const order = pm.response.json().order;",
-                                    "  if (order && order.id) pm.collectionVariables.set('order_id', String(order.id));",
-                                    "  if (order && order.pending_offer_id) pm.collectionVariables.set('offer_id', String(order.pending_offer_id));",
-                                    "  if (order && order.items && order.items[0] && order.items[0].id) {",
-                                    "    pm.collectionVariables.set('item_id', String(order.items[0].id));",
-                                    "  }",
-                                    "}"
-                                ]
-                            }
-                        }
-                    ],
-                    "request": {
-                        "method": "GET",
-                        "header": [
-                            {
-                                "key": "Accept",
-                                "value": "application/json"
-                            },
-                            {
-                                "key": "Accept-Language",
-                                "value": "{{locale}}"
-                            },
-                            {
-                                "key": "Authorization",
-                                "value": "Bearer {{technician_token}}"
-                            }
-                        ],
-                        "url": "{{base_url}}/api/v1/technician/orders/{{order_id}}",
-                        "description": "Full detail. Response wrapper: `{ \"order\": { ... } }` (not top-level `data`).\n\nAdds on top of list fields:\n- `customer_address`\n- `service_problem`\n- `items`, `payments`\n- `status_histories` (timeline)\n- `intake_answers`\n- `custom_problem_text`, `customer_notes`\n- Schedule: `scheduled_at`, `estimated_duration_minutes`, `schedule_note`, `schedule_summary`, `is_schedule_manual`, `can_update_schedule`, `schedule_updated_by`\n\nDo **not** show account `estimated_job_duration_minutes` as this order's appointment."
-                    }
-                },
-                {
-                    "name": "Update order schedule",
-                    "request": {
-                        "method": "PATCH",
-                        "header": [
-                            {
-                                "key": "Accept",
-                                "value": "application/json"
-                            },
-                            {
-                                "key": "Accept-Language",
-                                "value": "{{locale}}"
-                            },
-                            {
-                                "key": "Content-Type",
-                                "value": "application/json"
-                            },
-                            {
-                                "key": "Authorization",
-                                "value": "Bearer {{technician_token}}"
-                            }
-                        ],
-                        "body": {
-                            "mode": "raw",
-                            "raw": "{\n  \"scheduled_at\": \"2026-11-17T14:30:00+03:00\",\n  \"estimated_duration_minutes\": 90,\n  \"schedule_note\": \"\u0645\u0648\u0639\u062f \u062a\u0642\u0631\u064a\u0628\u064a \u0628\u0639\u062f \u0627\u0644\u0638\u0647\u0631\"\n}"
-                        },
-                        "url": "{{base_url}}/api/v1/technician/orders/{{order_id}}/schedule",
-                        "description": "Set **this order's** appointment from order details when `can_update_schedule=true`.\n\nBody (at least one field):\n- `scheduled_at` ISO8601\n- `estimated_duration_minutes` 1\u201310080\n- `schedule_note` written note shown in details\n\nSets `is_schedule_manual=true` (queue will not overwrite this appointment) and posts a `schedule_update` message into the order chat.\n\nResponse: `{ order }` including `schedule_summary`."
-                    }
-                },
-                {
-                    "name": "List order messages (chat)",
-                    "request": {
-                        "method": "GET",
-                        "header": [
-                            {
-                                "key": "Accept",
-                                "value": "application/json"
-                            },
-                            {
-                                "key": "Accept-Language",
-                                "value": "{{locale}}"
-                            },
-                            {
-                                "key": "Authorization",
-                                "value": "Bearer {{technician_token}}"
-                            }
-                        ],
-                        "url": "{{base_url}}/api/v1/technician/orders/{{order_id}}/messages",
-                        "description": "Chat thread with the customer on this order. Includes `text` and `schedule_update` messages.\n\nEach message may include `actor_context`, `on_behalf_label`, and `actor` when company/platform replied on behalf of the technician (`sender_role` stays `technician`)."
-                    }
-                },
-                {
-                    "name": "Send order message",
-                    "request": {
-                        "method": "POST",
-                        "header": [
-                            {
-                                "key": "Accept",
-                                "value": "application/json"
-                            },
-                            {
-                                "key": "Accept-Language",
-                                "value": "{{locale}}"
-                            },
-                            {
-                                "key": "Content-Type",
-                                "value": "application/json"
-                            },
-                            {
-                                "key": "Authorization",
-                                "value": "Bearer {{technician_token}}"
-                            }
-                        ],
-                        "body": {
-                            "mode": "raw",
-                            "raw": "{\n  \"body\": \"\u0647\u0644 \u064a\u0646\u0627\u0633\u0628\u0643 \u0627\u0644\u0645\u0648\u0639\u062f \u0627\u0644\u0645\u0642\u062a\u0631\u062d\u061f\",\n  \"scheduled_at\": \"2026-11-17T15:00:00+03:00\",\n  \"estimated_duration_minutes\": 75,\n  \"schedule_note\": \"\u0627\u0642\u062a\u0631\u0627\u062d \u0645\u0648\u0639\u062f \u0628\u062f\u064a\u0644\"\n}"
-                        },
-                        "url": "{{base_url}}/api/v1/technician/orders/{{order_id}}/messages",
-                        "description": "`body` required. Optional schedule fields also apply a schedule update (and add a schedule_update chat line).\n\nResponse: `{ message, order }`."
-                    }
-                },
-                {
-                    "name": "Accept assigned order (status=accepted)",
-                    "request": {
-                        "method": "PATCH",
-                        "header": [
-                            {
-                                "key": "Accept",
-                                "value": "application/json"
-                            },
-                            {
-                                "key": "Accept-Language",
-                                "value": "{{locale}}"
-                            },
-                            {
-                                "key": "Content-Type",
-                                "value": "application/json"
-                            },
-                            {
-                                "key": "Authorization",
-                                "value": "Bearer {{technician_token}}"
-                            }
-                        ],
-                        "body": {
-                            "mode": "raw",
-                            "raw": "{\n  \"status\": \"accepted\",\n  \"estimated_duration_minutes\": 90,\n  \"note\": \"Accepted from Postman\"\n}"
-                        },
-                        "url": "{{base_url}}/api/v1/technician/orders/{{order_id}}/status",
-                        "description": "When `can_accept=true` (`status=assigned`).\n\nBody:\n- `status` (required): `accepted`\n- `estimated_duration_minutes` (optional, 1\u201310080): sets **this order's** duration and recalculates queue `scheduled_at` values\n- `note` (optional)\n\nAfter success: `can_accept=false`, `can_start_trip=true`, `status_group=waiting`."
-                    }
-                },
-                {
-                    "name": "On the way",
-                    "request": {
-                        "method": "PATCH",
-                        "header": [
-                            {
-                                "key": "Accept",
-                                "value": "application/json"
-                            },
-                            {
-                                "key": "Accept-Language",
-                                "value": "{{locale}}"
-                            },
-                            {
-                                "key": "Content-Type",
-                                "value": "application/json"
-                            },
-                            {
-                                "key": "Authorization",
-                                "value": "Bearer {{technician_token}}"
-                            }
-                        ],
-                        "body": {
-                            "mode": "raw",
-                            "raw": "{\n  \"status\": \"technician_on_way\"\n}"
-                        },
-                        "url": "{{base_url}}/api/v1/technician/orders/{{order_id}}/status",
-                        "description": "When `can_start_trip=true`. Sets `status_group=on_way`."
-                    }
-                },
-                {
-                    "name": "Arrived",
-                    "request": {
-                        "method": "PATCH",
-                        "header": [
-                            {
-                                "key": "Accept",
-                                "value": "application/json"
-                            },
-                            {
-                                "key": "Accept-Language",
-                                "value": "{{locale}}"
-                            },
-                            {
-                                "key": "Content-Type",
-                                "value": "application/json"
-                            },
-                            {
-                                "key": "Authorization",
-                                "value": "Bearer {{technician_token}}"
-                            }
-                        ],
-                        "body": {
-                            "mode": "raw",
-                            "raw": "{\n  \"status\": \"arrived\"\n}"
-                        },
-                        "url": "{{base_url}}/api/v1/technician/orders/{{order_id}}/status",
-                        "description": "When `can_mark_arrived=true`. Sets `status_group=in_progress`. Then add quote items + request payment."
-                    }
-                },
-                {
-                    "name": "Move to waiting customer payment (via status)",
-                    "request": {
-                        "method": "PATCH",
-                        "header": [
-                            {
-                                "key": "Accept",
-                                "value": "application/json"
-                            },
-                            {
-                                "key": "Accept-Language",
-                                "value": "{{locale}}"
-                            },
-                            {
-                                "key": "Content-Type",
-                                "value": "application/json"
-                            },
-                            {
-                                "key": "Authorization",
-                                "value": "Bearer {{technician_token}}"
-                            }
-                        ],
-                        "body": {
-                            "mode": "raw",
-                            "raw": "{\n  \"status\": \"waiting_customer_payment\"\n}"
-                        },
-                        "url": "{{base_url}}/api/v1/technician/orders/{{order_id}}/status",
-                        "description": "Preferred production path is `POST .../request-payment` (sends invoice). Direct status patch is available when `can_move_to_payment=true` / listed in `allowed_next_statuses`."
-                    }
-                },
-                {
-                    "name": "Complete work (after customer paid \u2192 started)",
-                    "request": {
-                        "method": "PATCH",
-                        "header": [
-                            {
-                                "key": "Accept",
-                                "value": "application/json"
-                            },
-                            {
-                                "key": "Accept-Language",
-                                "value": "{{locale}}"
-                            },
-                            {
-                                "key": "Content-Type",
-                                "value": "application/json"
-                            },
-                            {
-                                "key": "Authorization",
-                                "value": "Bearer {{technician_token}}"
-                            }
-                        ],
-                        "body": {
-                            "mode": "raw",
-                            "raw": "{\n  \"status\": \"completed\"\n}"
-                        },
-                        "url": "{{base_url}}/api/v1/technician/orders/{{order_id}}/status",
-                        "description": "Only from `started` after final invoice paid (`can_complete=true`). Clears queue fields (`queue_position`, `estimated_duration_minutes`, `scheduled_at`)."
-                    }
-                },
-                {
-                    "name": "Cancel order",
-                    "request": {
-                        "method": "PATCH",
-                        "header": [
-                            {
-                                "key": "Accept",
-                                "value": "application/json"
-                            },
-                            {
-                                "key": "Accept-Language",
-                                "value": "{{locale}}"
-                            },
-                            {
-                                "key": "Content-Type",
-                                "value": "application/json"
-                            },
-                            {
-                                "key": "Authorization",
-                                "value": "Bearer {{technician_token}}"
-                            }
-                        ],
-                        "body": {
-                            "mode": "raw",
-                            "raw": "{\n  \"status\": \"cancelled\",\n  \"cancellation_reason\": \"Customer unreachable\"\n}"
-                        },
-                        "url": "{{base_url}}/api/v1/technician/orders/{{order_id}}/status",
-                        "description": "Only when `can_cancel=true`. Blocked with 422 while `is_accepting_orders=true` \u2014 turn off receiving orders in job-preferences first."
-                    }
-                }
-            ]
+          "name": "Update job preferences",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{locale}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{technician_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"is_accepting_orders\": true,\n  \"estimated_job_duration_minutes\": 90\n}"
+            },
+            "url": "{{base_url}}/api/v1/technician/job-preferences",
+            "description": "Dedicated preferences endpoint (also covered by `PATCH /me`).\n\nTechnician **defaults** only:\n- `is_accepting_orders`: while true, cancel of assigned work is blocked (mandatory accept).\n- `estimated_job_duration_minutes`: stamped onto **new** queue orders if they have no duration yet.\n\nPer-order display must use `order.estimated_duration_minutes` + `order.scheduled_at`.\n\nPrefer `PATCH /me` from the account screen when updating availability + preferences together."
+          }
         },
         {
-            "name": "Price list & quote",
-            "item": [
-                {
-                    "name": "My company price list",
-                    "event": [
-                        {
-                            "listen": "test",
-                            "script": {
-                                "exec": [
-                                    "if (pm.response.code === 200) {",
-                                    "  const j = pm.response.json();",
-                                    "  const items = j.data || j.price_items || [];",
-                                    "  if (items[0] && items[0].id) pm.collectionVariables.set('company_price_item_id', String(items[0].id));",
-                                    "}"
-                                ]
-                            }
-                        }
-                    ],
-                    "request": {
-                        "method": "GET",
-                        "header": [
-                            {
-                                "key": "Accept",
-                                "value": "application/json"
-                            },
-                            {
-                                "key": "Accept-Language",
-                                "value": "{{locale}}"
-                            },
-                            {
-                                "key": "Authorization",
-                                "value": "Bearer {{technician_token}}"
-                            }
-                        ],
-                        "url": {
-                            "raw": "{{base_url}}/api/v1/technician/price-list?q=",
-                            "host": [
-                                "{{base_url}}"
-                            ],
-                            "path": [
-                                "api",
-                                "v1",
-                                "technician",
-                                "price-list"
-                            ],
-                            "query": [
-                                {
-                                    "key": "q",
-                                    "value": "",
-                                    "description": "Optional search text"
-                                }
-                            ]
-                        }
-                    }
-                },
-                {
-                    "name": "Add item from price list",
-                    "event": [
-                        {
-                            "listen": "test",
-                            "script": {
-                                "exec": [
-                                    "if (pm.response.code === 200 || pm.response.code === 201) {",
-                                    "  const j = pm.response.json();",
-                                    "  const item = j.item || j.data || j;",
-                                    "  if (item && item.id) pm.collectionVariables.set('item_id', String(item.id));",
-                                    "}"
-                                ]
-                            }
-                        }
-                    ],
-                    "request": {
-                        "method": "POST",
-                        "header": [
-                            {
-                                "key": "Accept",
-                                "value": "application/json"
-                            },
-                            {
-                                "key": "Accept-Language",
-                                "value": "{{locale}}"
-                            },
-                            {
-                                "key": "Content-Type",
-                                "value": "application/json"
-                            },
-                            {
-                                "key": "Authorization",
-                                "value": "Bearer {{technician_token}}"
-                            }
-                        ],
-                        "body": {
-                            "mode": "raw",
-                            "raw": "{\n  \"company_price_item_id\": {{company_price_item_id}},\n  \"name_ar\": \"\u062e\u062f\u0645\u0629\",\n  \"name_en\": \"Service\",\n  \"quantity\": 1,\n  \"unit_price\": 10.000\n}"
-                        },
-                        "url": "{{base_url}}/api/v1/technician/orders/{{order_id}}/items",
-                        "description": "Only while status=`arrived` (or `waiting_customer_payment` before customer accepts invoice)."
-                    }
-                },
-                {
-                    "name": "Request payment (send invoice + optional extra)",
-                    "request": {
-                        "method": "POST",
-                        "header": [
-                            {
-                                "key": "Accept",
-                                "value": "application/json"
-                            },
-                            {
-                                "key": "Accept-Language",
-                                "value": "{{locale}}"
-                            },
-                            {
-                                "key": "Content-Type",
-                                "value": "application/json"
-                            },
-                            {
-                                "key": "Authorization",
-                                "value": "Bearer {{technician_token}}"
-                            }
-                        ],
-                        "body": {
-                            "mode": "raw",
-                            "raw": "{\n  \"extra_amount\": 2.500,\n  \"extra_name_ar\": \"\u0645\u0628\u0644\u063a \u0625\u0636\u0627\u0641\u064a\",\n  \"extra_name_en\": \"Extra amount\"\n}"
-                        },
-                        "url": "{{base_url}}/api/v1/technician/orders/{{order_id}}/request-payment",
-                        "description": "Moves order to `waiting_customer_payment` (`status_group=in_progress`) and notifies customer. Work starts only after customer accept-invoice + pay \u2192 `started`."
-                    }
-                },
-                {
-                    "name": "Update item",
-                    "request": {
-                        "method": "PATCH",
-                        "header": [
-                            {
-                                "key": "Accept",
-                                "value": "application/json"
-                            },
-                            {
-                                "key": "Accept-Language",
-                                "value": "{{locale}}"
-                            },
-                            {
-                                "key": "Content-Type",
-                                "value": "application/json"
-                            },
-                            {
-                                "key": "Authorization",
-                                "value": "Bearer {{technician_token}}"
-                            }
-                        ],
-                        "body": {
-                            "mode": "raw",
-                            "raw": "{\n  \"quantity\": 2,\n  \"unit_price\": 10.000\n}"
-                        },
-                        "url": "{{base_url}}/api/v1/technician/orders/{{order_id}}/items/{{item_id}}"
-                    }
-                },
-                {
-                    "name": "Delete item",
-                    "request": {
-                        "method": "DELETE",
-                        "header": [
-                            {
-                                "key": "Accept",
-                                "value": "application/json"
-                            },
-                            {
-                                "key": "Authorization",
-                                "value": "Bearer {{technician_token}}"
-                            }
-                        ],
-                        "url": "{{base_url}}/api/v1/technician/orders/{{order_id}}/items/{{item_id}}"
-                    }
-                }
-            ]
+          "name": "Update location",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{technician_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"lat\": 29.375859,\n  \"lng\": 47.977405\n}"
+            },
+            "url": "{{base_url}}/api/v1/technician/location"
+          }
+        },
+        {
+          "name": "Register device",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200 || pm.response.code === 201) {",
+                  "  const j = pm.response.json();",
+                  "  const id = (j.data && j.data.id) || j.id || (j.device && j.device.id);",
+                  "  if (id) pm.collectionVariables.set('device_id', String(id));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{technician_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"device_type\": \"android\",\n  \"fcm_token\": \"demo-fcm-token\",\n  \"device_name\": \"Postman\",\n  \"app_version\": \"1.0.0\"\n}"
+            },
+            "url": "{{base_url}}/api/v1/technician/devices"
+          }
+        },
+        {
+          "name": "Delete device",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{technician_token}}"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/technician/devices/{{device_id}}"
+          }
+        },
+        {
+          "name": "Broadcasting auth",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{technician_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"socket_id\": \"1234.5678\",\n  \"channel_name\": \"private-technician.{{technician_id}}\"\n}"
+            },
+            "url": "{{base_url}}/api/broadcasting/auth",
+            "description": "Subscribe to `private-technician.{id}`. Events: order.awaiting-accept, order.status-changed, offer.created."
+          }
         }
-    ]
+      ]
+    },
+    {
+      "name": "Offers",
+      "item": [
+        {
+          "name": "List order offers",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const data = pm.response.json().data || [];",
+                  "  const open = data.find(o => o.status === 'offered') || data[0];",
+                  "  if (open && open.id) pm.collectionVariables.set('offer_id', String(open.id));",
+                  "  if (open && open.order_id) pm.collectionVariables.set('order_id', String(open.order_id));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{locale}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{technician_token}}"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/technician/order-offers",
+            "description": "Secondary path (`searching_technician`).\n\nEach offer now includes nested `order` summary:\n- `id`, `order_number`, `status`, `status_group`, `status_group_label`\n- `scheduled_at`, `estimated_duration_minutes`, `queue_position`\n- `customer`, `customer_address`, `service_category`, `company`\n- `custom_problem_text`, `customer_notes`\n\nAccept via `POST .../accept` → order becomes `assigned` + enqueued (`queue_position` + `scheduled_at`)."
+          },
+          "response": [
+            {
+              "name": "Offer with nested order.customer_address",
+              "originalRequest": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{technician_token}}"
+                  }
+                ],
+                "url": "{{base_url}}/api/v1/technician/order-offers"
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n    \"data\": [\n        {\n            \"id\": 3,\n            \"order_id\": 20,\n            \"technician_id\": 1,\n            \"status\": \"offered\",\n            \"status_label\": \"Offered\",\n            \"offered_at\": \"2026-03-10T08:00:00+00:00\",\n            \"responded_at\": null,\n            \"expires_at\": \"2026-03-10T08:15:00+00:00\",\n            \"response_note\": null,\n            \"order\": {\n                \"id\": 20,\n                \"order_number\": \"20\",\n                \"status\": \"searching_technician\",\n                \"status_label\": \"Searching technician\",\n                \"status_group\": \"searching\",\n                \"status_group_label\": \"Searching\",\n                \"scheduled_at\": null,\n                \"estimated_duration_minutes\": null,\n                \"queue_position\": null,\n                \"custom_problem_text\": null,\n                \"customer_notes\": \"يرجى الاتصال قبل الوصول\",\n                \"company\": {\n                    \"id\": 1,\n                    \"name\": \"Demo Co\"\n                },\n                \"customer\": {\n                    \"id\": 1,\n                    \"user\": {\n                        \"name\": \"Customer Demo\",\n                        \"phone\": \"+96550000000\"\n                    }\n                },\n                \"service_category\": {\n                    \"id\": 2,\n                    \"name\": \"AC\"\n                },\n                \"customer_address\": {\n                    \"id\": 1,\n                    \"label\": \"Home\",\n                    \"contact_name\": \"Saad\",\n                    \"contact_phone\": \"+96550000000\",\n                    \"area\": \"الفروانية\",\n                    \"block\": \"1\",\n                    \"street\": \"10\",\n                    \"avenue\": null,\n                    \"building\": \"5\",\n                    \"floor\": \"2\",\n                    \"apartment\": \"12\",\n                    \"full_address\": \"الفروانية قطعة 1 شارع 10 مبنى 5\",\n                    \"lat\": 29.2775,\n                    \"lng\": 47.9586,\n                    \"is_default\": true\n                }\n            }\n        }\n    ],\n    \"links\": {\n        \"first\": \"...\",\n        \"last\": \"...\",\n        \"prev\": null,\n        \"next\": null\n    },\n    \"meta\": {\n        \"current_page\": 1,\n        \"last_page\": 1,\n        \"per_page\": 20,\n        \"total\": 1,\n        \"from\": 1,\n        \"to\": 1\n    }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Accept offer",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const j = pm.response.json();",
+                  "  if (j.order_id) pm.collectionVariables.set('order_id', String(j.order_id));",
+                  "  if (j.data && j.data.id) pm.collectionVariables.set('offer_id', String(j.data.id));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{locale}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{technician_token}}"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/technician/order-offers/{{offer_id}}/accept",
+            "description": "Assigns technician, transitions order to `assigned`, enqueues with `scheduled_at` + duration.\n\nJob-level accept is still a separate step: `PATCH .../orders/{id}/status` with `accepted` when `can_accept=true`.\n\nResponse: `{ data: OrderOfferResource, order_id }`."
+          }
+        },
+        {
+          "name": "Reject offer",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{locale}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{technician_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"response_note\": \"Busy\"\n}"
+            },
+            "url": "{{base_url}}/api/v1/technician/order-offers/{{offer_id}}/reject",
+            "description": "Optional `response_note`. Does not auto-reassign."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Orders",
+      "item": [
+        {
+          "name": "List orders (work queue)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const data = pm.response.json().data || [];",
+                  "  const accept = data.find(o => o.can_accept === true);",
+                  "  const withOffer = data.find(o => o.pending_offer_id);",
+                  "  const pick = accept || withOffer || data[0];",
+                  "  if (pick && pick.id) pm.collectionVariables.set('order_id', String(pick.id));",
+                  "  if (pick && pick.pending_offer_id) pm.collectionVariables.set('offer_id', String(pick.pending_offer_id));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{locale}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{technician_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/technician/orders?scope=waiting&period=today&page=1&per_page=15",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "technician",
+                "orders"
+              ],
+              "query": [
+                {
+                  "key": "scope",
+                  "value": "waiting",
+                  "description": "waiting | completed | all (default all)"
+                },
+                {
+                  "key": "period",
+                  "value": "today",
+                  "description": "today | tomorrow | this_week | this_month — filters scheduled_at; overrides date_from/date_to"
+                },
+                {
+                  "key": "date_from",
+                  "value": "",
+                  "description": "YYYY-MM-DD inclusive start (ignored if period set)",
+                  "disabled": true
+                },
+                {
+                  "key": "date_to",
+                  "value": "",
+                  "description": "YYYY-MM-DD inclusive end (ignored if period set)",
+                  "disabled": true
+                },
+                {
+                  "key": "page",
+                  "value": "1",
+                  "description": "Laravel page (≥ 1)"
+                },
+                {
+                  "key": "per_page",
+                  "value": "15",
+                  "description": "Default 15, max 50"
+                }
+              ]
+            },
+            "description": "Technician work list with server-side tabs, date filter, and Laravel pagination.\n\n## Query params\n| Param | Values | Notes |\n|---|---|---|\n| `scope` | `waiting` \\| `completed` \\| `all` | Default **`all`** when omitted (legacy-compatible: every paid/assigned-or-offered order for this technician). |\n| `period` | `today` \\| `tomorrow` \\| `this_week` \\| `this_month` | Filters on `scheduled_at` using `config(app.timezone)`. **Wins over** `date_from`/`date_to` if both are sent. |\n| `date_from` / `date_to` | `YYYY-MM-DD` | Custom inclusive range on `scheduled_at` (app timezone start/end of day). Ignored when `period` is set. |\n| `page` | integer ≥ 1 | Laravel page. |\n| `per_page` | 1–50 | Default **15**, max **50**. |\n\n## Scope rules (do not mix tabs)\n- **waiting** = active non-finished work: `assigned`, `accepted`, `technician_on_way`, `arrived`, `waiting_customer_payment`, `started` (status_group ∈ waiting / on_way / in_progress). Includes `accepted`. Excludes `completed`, `cancelled`, `expired`.\n- **completed** = `status=completed` only. Never includes `accepted` or other active statuses. Never includes cancelled/expired.\n- **all** = no status filter (default).\n\n## Sorting\n- waiting: same as execution queue — `scheduled_at` ASC (nulls last), `assigned_at` ASC (nulls last), `id` ASC. Matches `queue_position` ranks.\n- completed: `completed_at` DESC (nulls last), then `scheduled_at` DESC, then `updated_at`/`id` DESC.\n- all: legacy queue order — `queue_position` ASC (nulls last), `assigned_at`, `id` DESC.\n\n## queue_position (work / execution queue)\n- **Source of truth for execution order:** `scheduled_at` ASC (nulls last), then `assigned_at` ASC (nulls last), then `id` ASC. This is `TechnicianQueueService::applyExecutionQueueOrdering()`.\n- **`queue_position`:** dense unique rank **1..N** for that technician's **active** orders only (`assigned`, `accepted`, `technician_on_way`, `arrived`, `waiting_customer_payment`, `started`). Recomputed whenever the queue changes (enqueue, schedule change, complete/cancel/expire).\n- **No duplicates** for the same technician at the same moment. Finished/cancelled/expired → `queue_position = null` (excluded from ranking).\n- **Null `scheduled_at`:** ranked at the **end** of the queue (after all dated appointments), then by `assigned_at` / `id`.\n- **Ties on `scheduled_at`:** broken by `assigned_at`, then `id`.\n\n## waiting list vs execution queue\n- `GET /technician/orders?scope=waiting` uses the **same** ordering as the execution queue above.\n- Therefore list order and `queue_position` stay aligned: first waiting row → `queue_position=1`, second → `2`, etc. (within that technician's full active set; a `period`/`date_*` filter may return a subset, so positions can skip if mid-queue orders fall outside the date window).\n- Example (two active waiting orders, no date filter): earlier `scheduled_at` → `queue_position: 1`; later → `queue_position: 2` — never both `1`.\n\n## Date / null scheduled_at\nOrders with `scheduled_at = null` are **excluded** whenever `period` or date range is applied (they match no calendar day).\n\n## Response shape (always paginated)\n```json\n{\n  \"data\": [\n    {\n      \"id\": 12,\n      \"order_number\": \"12\",\n      \"status\": \"accepted\",\n      \"status_label\": \"...\",\n      \"status_group\": \"waiting\",\n      \"status_group_label\": \"...\",\n      \"scheduled_at\": \"2026-03-10T09:30:00+00:00\",\n      \"estimated_duration_minutes\": 60,\n      \"queue_position\": 1,\n      \"customer\": { \"id\": 1, \"user\": { \"name\": \"...\", \"phone\": \"...\" } },\n      \"customer_address\": { \"id\": 1, \"label\": \"...\", \"area\": \"...\", \"block\": \"...\", \"street\": \"...\", \"avenue\": null, \"building\": \"...\", \"floor\": \"...\", \"apartment\": \"...\", \"full_address\": \"...\", \"lat\": 29.27, \"lng\": 47.95 },\n      \"total_amount\": \"0.000\",\n      \"can_accept\": false,\n      \"can_start_trip\": true\n    }\n  ],\n  \"links\": { \"first\": \"...\", \"last\": \"...\", \"prev\": null, \"next\": \"...\" },\n  \"meta\": { \"current_page\": 1, \"last_page\": 1, \"per_page\": 15, \"total\": 1, \"from\": 1, \"to\": 1 }\n}\n```\n\n`status` and `status_group` stay consistent: `accepted` → `status_group=waiting` (never completed).\n\n## Example URLs\n- Waiting today: `GET /api/v1/technician/orders?scope=waiting&period=today&page=1`\n- Completed this month: `GET /api/v1/technician/orders?scope=completed&period=this_month`\n- Waiting custom range page 2: `GET /api/v1/technician/orders?scope=waiting&date_from=2026-03-01&date_to=2026-03-15&page=2`\n- Default (all, page 1, per_page 15): `GET /api/v1/technician/orders`\n\nUI: show Accept when `can_accept === true`. Wire tabs to `scope=waiting` / `scope=completed` with `useInfiniteQuery` on `meta`/`links`."
+          },
+          "response": [
+            {
+              "name": "Waiting page — unique queue_position 1 then 2",
+              "originalRequest": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{technician_token}}"
+                  }
+                ],
+                "url": "{{base_url}}/api/v1/technician/orders?scope=waiting&period=today&page=1&per_page=15"
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n    \"data\": [\n        {\n            \"id\": 12,\n            \"order_number\": \"12\",\n            \"status\": \"accepted\",\n            \"status_label\": \"Accepted\",\n            \"status_group\": \"waiting\",\n            \"status_group_label\": \"Waiting\",\n            \"scheduled_at\": \"2026-03-10T09:30:00+00:00\",\n            \"estimated_duration_minutes\": 60,\n            \"queue_position\": 1,\n            \"customer\": {\n                \"id\": 1,\n                \"user\": {\n                    \"name\": \"Customer Demo\",\n                    \"phone\": \"+96550000000\"\n                }\n            },\n            \"total_amount\": \"0.000\",\n            \"can_accept\": false,\n            \"can_start_trip\": true,\n            \"customer_address\": {\n                \"id\": 1,\n                \"label\": \"Home\",\n                \"contact_name\": \"Saad\",\n                \"contact_phone\": \"+96550000000\",\n                \"area\": \"الفروانية\",\n                \"block\": \"1\",\n                \"street\": \"10\",\n                \"avenue\": null,\n                \"building\": \"5\",\n                \"floor\": \"2\",\n                \"apartment\": \"12\",\n                \"full_address\": \"الفروانية قطعة 1 شارع 10 مبنى 5\",\n                \"lat\": 29.2775,\n                \"lng\": 47.9586,\n                \"is_default\": true\n            }\n        },\n        {\n            \"id\": 15,\n            \"order_number\": \"15\",\n            \"status\": \"assigned\",\n            \"status_label\": \"Assigned\",\n            \"status_group\": \"waiting\",\n            \"status_group_label\": \"Waiting\",\n            \"scheduled_at\": \"2026-03-10T11:00:00+00:00\",\n            \"estimated_duration_minutes\": 60,\n            \"queue_position\": 2,\n            \"customer\": {\n                \"id\": 2,\n                \"user\": {\n                    \"name\": \"Customer Two\",\n                    \"phone\": \"+96550000001\"\n                }\n            },\n            \"total_amount\": \"0.000\",\n            \"can_accept\": true,\n            \"can_start_trip\": false,\n            \"customer_address\": {\n                \"id\": 2,\n                \"label\": \"Work\",\n                \"contact_name\": \"Customer Two\",\n                \"contact_phone\": \"+96550000001\",\n                \"area\": \"حولي\",\n                \"block\": \"2\",\n                \"street\": \"5\",\n                \"avenue\": null,\n                \"building\": null,\n                \"floor\": null,\n                \"apartment\": null,\n                \"full_address\": \"حولي قطعة 2 شارع 5\",\n                \"lat\": 29.2775,\n                \"lng\": 47.9586,\n                \"is_default\": true\n            }\n        }\n    ],\n    \"links\": {\n        \"first\": \"{{base_url}}/api/v1/technician/orders?scope=waiting&period=today&page=1\",\n        \"last\": \"{{base_url}}/api/v1/technician/orders?scope=waiting&period=today&page=1\",\n        \"prev\": null,\n        \"next\": null\n    },\n    \"meta\": {\n        \"current_page\": 1,\n        \"last_page\": 1,\n        \"per_page\": 15,\n        \"total\": 2,\n        \"from\": 1,\n        \"to\": 2\n    }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Show order",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const order = pm.response.json().order;",
+                  "  if (order && order.id) pm.collectionVariables.set('order_id', String(order.id));",
+                  "  if (order && order.pending_offer_id) pm.collectionVariables.set('offer_id', String(order.pending_offer_id));",
+                  "  if (order && order.items && order.items[0] && order.items[0].id) {",
+                  "    pm.collectionVariables.set('item_id', String(order.items[0].id));",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{locale}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{technician_token}}"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/technician/orders/{{order_id}}",
+            "description": "Full detail. Response wrapper: `{ \"order\": { ... } }` (not top-level `data`).\n\nIncludes `customer_address` (same object as list; `null` if missing).\n\nAdds on top of list fields:\n- `service_problem`\n- `items`, `payments`\n- `status_histories` (timeline)\n- `intake_answers`\n- `custom_problem_text`, `customer_notes`\n- Schedule: `scheduled_at`, `estimated_duration_minutes`, `schedule_note`, `schedule_summary`, `is_schedule_manual`, `can_update_schedule`, `schedule_updated_by`\n\nDo **not** show account `estimated_job_duration_minutes` as this order's appointment."
+          },
+          "response": [
+            {
+              "name": "Order detail with customer_address",
+              "originalRequest": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{technician_token}}"
+                  }
+                ],
+                "url": "{{base_url}}/api/v1/technician/orders/{{order_id}}"
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n    \"order\": {\n        \"id\": 12,\n        \"order_number\": \"12\",\n        \"status\": \"accepted\",\n        \"status_label\": \"Accepted\",\n        \"status_group\": \"waiting\",\n        \"status_group_label\": \"Waiting\",\n        \"scheduled_at\": \"2026-03-10T09:30:00+00:00\",\n        \"estimated_duration_minutes\": 60,\n        \"queue_position\": 1,\n        \"customer\": {\n            \"id\": 1,\n            \"user\": {\n                \"name\": \"Customer Demo\",\n                \"phone\": \"+96550000000\"\n            }\n        },\n        \"customer_address\": {\n            \"id\": 1,\n            \"label\": \"Home\",\n            \"contact_name\": \"Saad\",\n            \"contact_phone\": \"+96550000000\",\n            \"area\": \"الفروانية\",\n            \"block\": \"1\",\n            \"street\": \"10\",\n            \"avenue\": null,\n            \"building\": \"5\",\n            \"floor\": \"2\",\n            \"apartment\": \"12\",\n            \"full_address\": \"الفروانية قطعة 1 شارع 10 مبنى 5\",\n            \"lat\": 29.2775,\n            \"lng\": 47.9586,\n            \"is_default\": true\n        },\n        \"custom_problem_text\": null,\n        \"customer_notes\": \"يرجى الاتصال قبل الوصول\",\n        \"total_amount\": \"0.000\",\n        \"can_accept\": false,\n        \"can_start_trip\": true,\n        \"items\": [],\n        \"payments\": [],\n        \"status_histories\": [],\n        \"intake_answers\": []\n    }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Update order schedule",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{locale}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{technician_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"scheduled_at\": \"2026-11-17T14:30:00+03:00\",\n  \"estimated_duration_minutes\": 90,\n  \"schedule_note\": \"موعد تقريبي بعد الظهر\"\n}"
+            },
+            "url": "{{base_url}}/api/v1/technician/orders/{{order_id}}/schedule",
+            "description": "Set **this order's** appointment from order details when `can_update_schedule=true`.\n\nBody (at least one field):\n- `scheduled_at` ISO8601\n- `estimated_duration_minutes` 1–10080\n- `schedule_note` written note shown in details\n\nSets `is_schedule_manual=true` (queue will not overwrite this appointment) and posts a `schedule_update` message into the order chat.\n\nResponse: `{ order }` including `schedule_summary`."
+          }
+        },
+        {
+          "name": "List order messages (chat)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{locale}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{technician_token}}"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/technician/orders/{{order_id}}/messages",
+            "description": "Chat thread with the customer on this order. Includes `text` and `schedule_update` messages.\n\nEach message may include `actor_context`, `on_behalf_label`, and `actor` when company/platform replied on behalf of the technician (`sender_role` stays `technician`)."
+          }
+        },
+        {
+          "name": "Send order message",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{locale}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{technician_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"body\": \"هل يناسبك الموعد المقترح؟\",\n  \"scheduled_at\": \"2026-11-17T15:00:00+03:00\",\n  \"estimated_duration_minutes\": 75,\n  \"schedule_note\": \"اقتراح موعد بديل\"\n}"
+            },
+            "url": "{{base_url}}/api/v1/technician/orders/{{order_id}}/messages",
+            "description": "`body` required. Optional schedule fields also apply a schedule update (and add a schedule_update chat line).\n\nResponse: `{ message, order }`."
+          }
+        },
+        {
+          "name": "Accept assigned order (status=accepted)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{locale}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{technician_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"accepted\",\n  \"estimated_duration_minutes\": 90,\n  \"note\": \"Accepted from Postman\"\n}"
+            },
+            "url": "{{base_url}}/api/v1/technician/orders/{{order_id}}/status",
+            "description": "When `can_accept=true` (`status=assigned`).\n\nBody:\n- `status` (required): `accepted`\n- `estimated_duration_minutes` (optional, 1–10080): sets **this order's** duration and recalculates queue `scheduled_at` values\n- `note` (optional)\n\nAfter success: `can_accept=false`, `can_start_trip=true`, `status_group=waiting`."
+          }
+        },
+        {
+          "name": "On the way",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{locale}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{technician_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"technician_on_way\"\n}"
+            },
+            "url": "{{base_url}}/api/v1/technician/orders/{{order_id}}/status",
+            "description": "When `can_start_trip=true`. Sets `status_group=on_way`."
+          }
+        },
+        {
+          "name": "Arrived",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{locale}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{technician_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"arrived\"\n}"
+            },
+            "url": "{{base_url}}/api/v1/technician/orders/{{order_id}}/status",
+            "description": "When `can_mark_arrived=true`. Sets `status_group=in_progress`. Then add quote items + request payment."
+          }
+        },
+        {
+          "name": "Move to waiting customer payment (via status)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{locale}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{technician_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"waiting_customer_payment\"\n}"
+            },
+            "url": "{{base_url}}/api/v1/technician/orders/{{order_id}}/status",
+            "description": "Preferred production path is `POST .../request-payment` (sends invoice). Direct status patch is available when `can_move_to_payment=true` / listed in `allowed_next_statuses`."
+          }
+        },
+        {
+          "name": "Complete work (after customer paid → started)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{locale}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{technician_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"completed\"\n}"
+            },
+            "url": "{{base_url}}/api/v1/technician/orders/{{order_id}}/status",
+            "description": "Only from `started` after final invoice paid (`can_complete=true`). Clears queue fields (`queue_position`, `estimated_duration_minutes`, `scheduled_at`)."
+          }
+        },
+        {
+          "name": "Cancel order",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{locale}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{technician_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"cancelled\",\n  \"cancellation_reason\": \"Customer unreachable\"\n}"
+            },
+            "url": "{{base_url}}/api/v1/technician/orders/{{order_id}}/status",
+            "description": "Only when `can_cancel=true`. Blocked with 422 while `is_accepting_orders=true` — turn off receiving orders in job-preferences first."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Price list & quote",
+      "item": [
+        {
+          "name": "My company price list",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const j = pm.response.json();",
+                  "  const items = j.data || j.price_items || [];",
+                  "  if (items[0] && items[0].id) pm.collectionVariables.set('company_price_item_id', String(items[0].id));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{locale}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{technician_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/technician/price-list?q=",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "technician",
+                "price-list"
+              ],
+              "query": [
+                {
+                  "key": "q",
+                  "value": "",
+                  "description": "Optional search text"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Add item from price list",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200 || pm.response.code === 201) {",
+                  "  const j = pm.response.json();",
+                  "  const item = j.item || j.data || j;",
+                  "  if (item && item.id) pm.collectionVariables.set('item_id', String(item.id));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{locale}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{technician_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"company_price_item_id\": {{company_price_item_id}},\n  \"name_ar\": \"خدمة\",\n  \"name_en\": \"Service\",\n  \"quantity\": 1,\n  \"unit_price\": 10.000\n}"
+            },
+            "url": "{{base_url}}/api/v1/technician/orders/{{order_id}}/items",
+            "description": "Only while status=`arrived` (or `waiting_customer_payment` before customer accepts invoice)."
+          }
+        },
+        {
+          "name": "Request payment (send invoice + optional extra)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{locale}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{technician_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"extra_amount\": 2.500,\n  \"extra_name_ar\": \"مبلغ إضافي\",\n  \"extra_name_en\": \"Extra amount\"\n}"
+            },
+            "url": "{{base_url}}/api/v1/technician/orders/{{order_id}}/request-payment",
+            "description": "Moves order to `waiting_customer_payment` (`status_group=in_progress`) and notifies customer. Work starts only after customer accept-invoice + pay → `started`."
+          }
+        },
+        {
+          "name": "Update item",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{locale}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{technician_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"quantity\": 2,\n  \"unit_price\": 10.000\n}"
+            },
+            "url": "{{base_url}}/api/v1/technician/orders/{{order_id}}/items/{{item_id}}"
+          }
+        },
+        {
+          "name": "Delete item",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{technician_token}}"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/technician/orders/{{order_id}}/items/{{item_id}}"
+          }
+        }
+      ]
+    }
+  ]
 }

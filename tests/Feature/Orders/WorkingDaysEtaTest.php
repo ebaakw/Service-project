@@ -99,6 +99,7 @@ class WorkingDaysEtaTest extends TestCase
             'inspection_payment_status' => PaymentStatus::Paid,
             'queue_position' => 1,
             'estimated_duration_minutes' => 60,
+            'scheduled_at' => now()->subHour(),
             'assigned_at' => now()->subHours(2),
         ]);
 

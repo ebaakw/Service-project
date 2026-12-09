@@ -10,6 +10,7 @@ use App\Services\Settings\SettingsService;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 
 class TechnicianQueueService
 {
@@ -32,6 +33,15 @@ class TechnicianQueueService
             OrderStatus::WaitingCustomerPayment,
             OrderStatus::Started,
         ];
+    }
+
+    public function isActiveQueueStatus(?OrderStatus $status): bool
+    {
+        if ($status === null) {
+            return false;
+        }
+
+        return in_array($status, $this->activeQueueStatuses(), true);
     }
 
     public function __construct(
@@ -141,36 +151,41 @@ class TechnicianQueueService
             ));
     }
 
+    /**
+     * Authoritative execution-queue order (also used to derive queue_position 1..N).
+     *
+     * Criteria:
+     * 1) scheduled_at ASC, nulls last (orders without an appointment sit at the end)
+     * 2) assigned_at ASC, nulls last (stable tie-break when appointments match)
+     * 3) id ASC (final deterministic tie-break)
+     *
+     * Source of truth for work order is scheduled_at (+ tie-breakers). queue_position is the
+     * dense rank of that order for active statuses only — never a second independent ranking.
+     *
+     * @param  Builder<Order>  $query
+     * @return Builder<Order>
+     */
+    public function applyExecutionQueueOrdering(Builder $query): Builder
+    {
+        return $query
+            ->orderByRaw('scheduled_at is null')
+            ->orderBy('scheduled_at')
+            ->orderByRaw('assigned_at is null')
+            ->orderBy('assigned_at')
+            ->orderBy('id');
+    }
+
     public function queuedOrdersCount(Technician $technician): int
     {
         return (int) $this->activeQueueQuery($technician)->count();
     }
 
     /**
-     * Estimated wait before a newly booked order would start (sum of durations ahead).
+     * Estimated wait before a newly booked order would start (sum of active durations).
      */
     public function estimatedWaitMinutes(Technician $technician): int
     {
-        /** @var Collection<int, Order> $orders */
-        $orders = $this->activeQueueQuery($technician)
-            ->orderBy('queue_position')
-            ->orderBy('assigned_at')
-            ->orderBy('id')
-            ->get(['id', 'estimated_duration_minutes', 'queue_position', 'assigned_at']);
-
-        if ($orders->isEmpty()) {
-            return 0;
-        }
-
-        $fallback = $this->resolveJobDurationMinutes($technician);
-        $total = 0;
-
-        foreach ($orders as $order) {
-            $minutes = $order->estimated_duration_minutes;
-            $total += ($minutes !== null && (int) $minutes > 0) ? (int) $minutes : $fallback;
-        }
-
-        return $total;
+        return $this->sumActiveDurations($technician);
     }
 
     /**
@@ -237,11 +252,23 @@ class TechnicianQueueService
         ]);
     }
 
+    /**
+     * @deprecated Prefer reindexActiveQueuePositions(); kept for callers that only need “next slot”.
+     */
     public function nextQueuePosition(Technician $technician): int
     {
-        $max = $this->activeQueueQuery($technician)->max('queue_position');
+        return $this->queuedOrdersCount($technician) + 1;
+    }
 
-        return $max !== null ? ((int) $max + 1) : 1;
+    /**
+     * Assign unique dense ranks 1..N for this technician's active-queue orders.
+     * Completed / cancelled / expired orders are excluded (queue_position stays null).
+     */
+    public function reindexActiveQueuePositions(Technician $technician): void
+    {
+        DB::transaction(function () use ($technician): void {
+            $this->reindexActiveQueuePositionsLocked($technician);
+        });
     }
 
     public function enqueueAssignedOrder(Order $order): void
@@ -255,27 +282,27 @@ class TechnicianQueueService
             return;
         }
 
-        $duration = $order->estimated_duration_minutes;
-        if ($duration === null || (int) $duration <= 0) {
-            $duration = $this->resolveJobDurationMinutes($technician, $order->company);
-        }
+        DB::transaction(function () use ($order, $technician): void {
+            $this->activeQueueQuery($technician)->lockForUpdate()->pluck('id');
 
-        $position = $order->queue_position;
-        if ($position === null || (int) $position <= 0) {
-            $position = $this->nextQueuePosition($technician);
-        }
+            $duration = $order->estimated_duration_minutes;
+            if ($duration === null || (int) $duration <= 0) {
+                $duration = $this->resolveJobDurationMinutes($technician, $order->company);
+            }
 
-        $payload = [
-            'queue_position' => $position,
-            'estimated_duration_minutes' => $duration,
-        ];
+            $payload = [
+                'estimated_duration_minutes' => $duration,
+            ];
 
-        if (! $order->is_schedule_manual) {
-            $minutesAhead = $this->minutesAheadOfPosition($technician, (int) $position, (int) $order->getKey());
-            $payload['scheduled_at'] = $this->nextAvailableAtFromMinutes($minutesAhead);
-        }
+            if (! $order->is_schedule_manual) {
+                $minutesAhead = $this->sumActiveDurations($technician, (int) $order->getKey());
+                $payload['scheduled_at'] = $this->nextAvailableAtFromMinutes($minutesAhead);
+            }
 
-        $order->forceFill($payload)->save();
+            $order->forceFill($payload)->save();
+
+            $this->reindexActiveQueuePositionsLocked($technician);
+        });
     }
 
     /**
@@ -285,11 +312,9 @@ class TechnicianQueueService
     {
         $fallback = $this->resolveJobDurationMinutes($technician);
 
-        $query = $this->activeQueueQuery($technician)
-            ->where('queue_position', '<', $position)
-            ->orderBy('queue_position')
-            ->orderBy('assigned_at')
-            ->orderBy('id');
+        $query = $this->applyExecutionQueueOrdering(
+            $this->activeQueueQuery($technician)->where('queue_position', '<', $position)
+        );
 
         if ($excludeOrderId !== null) {
             $query->whereKeyNot($excludeOrderId);
@@ -305,31 +330,33 @@ class TechnicianQueueService
     }
 
     /**
-     * Recalculate scheduled_at for every active-queue order of the technician.
+     * Recalculate scheduled_at for non-manual active-queue orders, then densify positions.
      */
     public function recalculateScheduledAts(Technician $technician): void
     {
-        $fallback = $this->resolveJobDurationMinutes($technician);
+        DB::transaction(function () use ($technician): void {
+            $fallback = $this->resolveJobDurationMinutes($technician);
 
-        /** @var Collection<int, Order> $orders */
-        $orders = $this->activeQueueQuery($technician)
-            ->orderBy('queue_position')
-            ->orderBy('assigned_at')
-            ->orderBy('id')
-            ->get();
+            /** @var Collection<int, Order> $orders */
+            $orders = $this->applyExecutionQueueOrdering(
+                $this->activeQueueQuery($technician)
+            )->lockForUpdate()->get();
 
-        $minutesAhead = 0;
+            $minutesAhead = 0;
 
-        foreach ($orders as $order) {
-            if (! $order->is_schedule_manual) {
-                $order->forceFill([
-                    'scheduled_at' => $this->nextAvailableAtFromMinutes($minutesAhead),
-                ])->save();
+            foreach ($orders as $order) {
+                if (! $order->is_schedule_manual) {
+                    $order->forceFill([
+                        'scheduled_at' => $this->nextAvailableAtFromMinutes($minutesAhead),
+                    ])->save();
+                }
+
+                $minutes = $order->estimated_duration_minutes;
+                $minutesAhead += ($minutes !== null && (int) $minutes > 0) ? (int) $minutes : $fallback;
             }
 
-            $minutes = $order->estimated_duration_minutes;
-            $minutesAhead += ($minutes !== null && (int) $minutes > 0) ? (int) $minutes : $fallback;
-        }
+            $this->reindexActiveQueuePositionsLocked($technician);
+        });
     }
 
     /**
@@ -355,13 +382,18 @@ class TechnicianQueueService
         }
 
         $this->recalculateScheduledAts($technician);
+        $order->refresh();
     }
 
     public function clearQueueFields(Order $order): void
     {
+        $technicianId = $order->technician_id;
+
         if ($order->queue_position === null
             && $order->estimated_duration_minutes === null
-            && $order->scheduled_at === null) {
+            && $order->scheduled_at === null
+            && $order->schedule_note === null
+            && ! $order->is_schedule_manual) {
             return;
         }
 
@@ -372,6 +404,52 @@ class TechnicianQueueService
             'schedule_note' => null,
             'is_schedule_manual' => false,
         ])->save();
+
+        if ($technicianId === null) {
+            return;
+        }
+
+        $technician = Technician::query()->find($technicianId);
+        if ($technician !== null) {
+            $this->reindexActiveQueuePositions($technician);
+        }
+    }
+
+    /**
+     * Sum estimated durations of active-queue orders (optionally excluding one).
+     */
+    public function sumActiveDurations(Technician $technician, ?int $excludeOrderId = null): int
+    {
+        $fallback = $this->resolveJobDurationMinutes($technician);
+
+        $query = $this->activeQueueQuery($technician);
+        if ($excludeOrderId !== null) {
+            $query->whereKeyNot($excludeOrderId);
+        }
+
+        $total = 0;
+        foreach ($query->get(['id', 'estimated_duration_minutes']) as $order) {
+            $minutes = $order->estimated_duration_minutes;
+            $total += ($minutes !== null && (int) $minutes > 0) ? (int) $minutes : $fallback;
+        }
+
+        return $total;
+    }
+
+    private function reindexActiveQueuePositionsLocked(Technician $technician): void
+    {
+        /** @var Collection<int, Order> $orders */
+        $orders = $this->applyExecutionQueueOrdering(
+            $this->activeQueueQuery($technician)
+        )->lockForUpdate()->get(['id', 'queue_position']);
+
+        $position = 1;
+        foreach ($orders as $order) {
+            if ((int) $order->queue_position !== $position) {
+                $order->forceFill(['queue_position' => $position])->save();
+            }
+            $position++;
+        }
     }
 
     /**

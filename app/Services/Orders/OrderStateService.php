@@ -7,6 +7,7 @@ use App\Enums\PaymentStatus;
 use App\Events\OrderStatusChanged;
 use App\Models\Order;
 use App\Models\OrderStatusHistory;
+use App\Models\Technician;
 use App\Models\User;
 use App\Notifications\OrderStatusForCustomer;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -17,6 +18,10 @@ use InvalidArgumentException;
 
 class OrderStateService
 {
+    public function __construct(
+        private readonly TechnicianQueueService $technicianQueueService,
+    ) {}
+
     /**
      * @param  array<string, mixed>  $context
      */
@@ -39,16 +44,27 @@ class OrderStateService
 
             $this->applyLifecycleTimestamps($order, $to, $context);
 
+            $leftActiveQueue = false;
+            $technicianId = $order->technician_id;
+
             if (in_array($to, [OrderStatus::Completed, OrderStatus::Cancelled, OrderStatus::Expired], true)) {
                 $order->queue_position = null;
                 $order->estimated_duration_minutes = null;
                 $order->scheduled_at = null;
                 $order->schedule_note = null;
                 $order->is_schedule_manual = false;
+                $leftActiveQueue = true;
             }
 
             $order->status = $to;
             $order->save();
+
+            if ($leftActiveQueue && $technicianId !== null) {
+                $technician = Technician::query()->find($technicianId);
+                if ($technician !== null) {
+                    $this->technicianQueueService->reindexActiveQueuePositions($technician);
+                }
+            }
 
             $this->recordHistory($order, $from, $to, $actor, $note);
 

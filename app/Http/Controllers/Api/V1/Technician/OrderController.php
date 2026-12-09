@@ -49,6 +49,7 @@ class OrderController extends Controller
             ->with([
                 'company',
                 'customer.user',
+                'customerAddress',
                 'serviceCategory',
                 'offers' => static fn ($q) => $q
                     ->where('technician_id', $technicianId)
@@ -239,9 +240,8 @@ class OrderController extends Controller
     private function applyScopeOrdering(Builder $query, string $scope): void
     {
         if ($scope === 'waiting') {
-            $query->orderByRaw('scheduled_at is null')
-                ->orderBy('scheduled_at')
-                ->orderBy('id');
+            // Same criteria as TechnicianQueueService execution queue / queue_position ranks.
+            $this->technicianQueueService->applyExecutionQueueOrdering($query);
 
             return;
         }

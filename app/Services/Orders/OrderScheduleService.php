@@ -111,12 +111,15 @@ class OrderScheduleService
                 'proposed_duration_minutes' => $order->estimated_duration_minutes,
             ]);
 
-            if ($order->technician_id !== null
-                && array_key_exists('estimated_duration_minutes', $input)
-                && $input['estimated_duration_minutes'] !== null) {
+            if ($order->technician_id !== null) {
                 $technician = $order->technician;
                 if ($technician !== null) {
-                    $this->technicianQueueService->recalculateScheduledAts($technician);
+                    if (array_key_exists('estimated_duration_minutes', $input)
+                        && $input['estimated_duration_minutes'] !== null) {
+                        $this->technicianQueueService->recalculateScheduledAts($technician);
+                    } else {
+                        $this->technicianQueueService->reindexActiveQueuePositions($technician);
+                    }
                     $order->refresh();
                 }
             }
