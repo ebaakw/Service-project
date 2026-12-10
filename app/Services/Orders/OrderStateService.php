@@ -2,6 +2,8 @@
 
 namespace App\Services\Orders;
 
+use App\Enums\BookingConfirmationState;
+use App\Enums\BookingEscalationStatus;
 use App\Enums\OrderStatus;
 use App\Enums\PaymentStatus;
 use App\Events\OrderStatusChanged;
@@ -28,7 +30,8 @@ class OrderStateService
     public function transition(Order $order, OrderStatus $to, ?User $actor = null, ?string $note = null, array $context = []): void
     {
         DB::transaction(function () use ($order, $to, $actor, $note, $context): void {
-            $order->refresh();
+            /** @var Order $order */
+            $order = Order::query()->whereKey($order->getKey())->lockForUpdate()->firstOrFail();
 
             $from = $order->status;
 
@@ -56,6 +59,11 @@ class OrderStateService
                 $leftActiveQueue = true;
             }
 
+            if ($to === OrderStatus::Assigned && $order->accepted_at === null) {
+                $order->confirmation_state = BookingConfirmationState::AwaitingTechnician;
+                $order->escalation_status = $order->escalation_status ?? BookingEscalationStatus::None;
+            }
+
             $order->status = $to;
             $order->save();
 
@@ -68,18 +76,47 @@ class OrderStateService
 
             $this->recordHistory($order, $from, $to, $actor, $note);
 
-            $freshOrder = $order->fresh(['customer.user']);
+            $orderId = (int) $order->getKey();
+            $fromStatus = $from;
+            $toStatus = $to;
 
-            Event::dispatch(new OrderStatusChanged($freshOrder, $from, $to));
+            DB::afterCommit(function () use ($orderId, $fromStatus, $toStatus): void {
+                $freshOrder = Order::query()->with(['customer.user'])->find($orderId);
+                if ($freshOrder === null) {
+                    return;
+                }
 
-            $customerUser = $freshOrder->customer?->user;
-            if ($customerUser instanceof User) {
-                Notification::send(
-                    $customerUser,
-                    new OrderStatusForCustomer($freshOrder, $from, $to),
-                );
-            }
+                Event::dispatch(new OrderStatusChanged($freshOrder, $fromStatus, $toStatus));
+
+                $customerUser = $freshOrder->customer?->user;
+                if ($customerUser instanceof User) {
+                    Notification::send(
+                        $customerUser,
+                        new OrderStatusForCustomer($freshOrder, $fromStatus, $toStatus),
+                    );
+                }
+            });
         });
+    }
+
+    /**
+     * Audit note without changing order status (e.g. booking escalation).
+     */
+    public function recordNote(Order $order, ?User $actor, string $noteKey, ?string $detail = null): void
+    {
+        $status = $order->status instanceof OrderStatus ? $order->status->value : (string) $order->status;
+        $note = $detail !== null && $detail !== ''
+            ? $noteKey.': '.$detail
+            : $noteKey;
+
+        OrderStatusHistory::query()->create([
+            'order_id' => $order->getKey(),
+            'old_status' => $status,
+            'new_status' => $status,
+            'changed_by_user_id' => $actor?->getKey(),
+            'note' => $note,
+            'created_at' => now(),
+        ]);
     }
 
     /**
@@ -144,7 +181,14 @@ class OrderStateService
 
         return array_values(array_filter(
             $candidates,
-            fn (OrderStatus $to): bool => $this->canTransition($order, $from, $to),
+            function (OrderStatus $to) use ($order, $from): bool {
+                // Phase 01: technician cannot reject/cancel a booking awaiting confirmation.
+                if ($from === OrderStatus::Assigned && $to === OrderStatus::Cancelled) {
+                    return false;
+                }
+
+                return $this->canTransition($order, $from, $to);
+            },
         ));
     }
 

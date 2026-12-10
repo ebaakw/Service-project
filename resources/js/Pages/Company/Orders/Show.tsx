@@ -8,6 +8,13 @@ type OrderPageProps = {
         id: number;
         order_number: string;
         status: string;
+        confirmation_state?: string | null;
+        escalation_reason?: string | null;
+        escalated_at?: string | null;
+        waiting_seconds?: number | null;
+        response_deadline_minutes?: number | null;
+        can_confirm_booking?: boolean;
+        confirmed_by_role?: string | null;
         queue_position?: number | null;
         estimated_duration_minutes?: number | null;
         inspection_fee: string;
@@ -16,6 +23,7 @@ type OrderPageProps = {
         service_category: { name_ar: string } | null;
         customer: { user: { name: string; email: string | null } };
         technician: { id: number; user: { name: string } } | null;
+        confirmed_by?: { name: string } | null;
         items: {
             id: number;
             name: string;
@@ -183,6 +191,27 @@ export default function CompanyOrderShow({
                             <div className="text-sm text-gray-500">No inspection payment record.</div>
                         )}
                     </div>
+
+                    {order.can_confirm_booking && (
+                        <div className="rounded-lg bg-white p-6 shadow">
+                            <h3 className="mb-3 text-sm font-semibold text-gray-900">Confirm booking</h3>
+                            <p className="mb-3 text-sm text-gray-600">
+                                Confirmation state: {order.confirmation_state ?? 'awaiting_technician'}
+                                {order.escalation_reason ? ` · Reason: ${order.escalation_reason}` : ''}
+                            </p>
+                            <button
+                                type="button"
+                                className="rounded-md bg-emerald-600 px-4 py-2 text-sm font-semibold text-white shadow hover:bg-emerald-700"
+                                onClick={() =>
+                                    router.post(route('company.orders.confirm-booking', order.id), {}, {
+                                        preserveScroll: true,
+                                    })
+                                }
+                            >
+                                Confirm booking on behalf of technician
+                            </button>
+                        </div>
+                    )}
 
                     <div className="rounded-lg bg-white p-6 shadow">
                         <h3 className="mb-3 text-sm font-semibold text-gray-900">Update status</h3>

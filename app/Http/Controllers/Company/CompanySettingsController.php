@@ -8,6 +8,7 @@ use App\Http\Requests\Company\StoreCompanyLogoRequest;
 use App\Http\Requests\Company\UpdateCompanySettingsRequest;
 use App\Models\Company;
 use App\Services\Media\MediaUploadService;
+use App\Services\Orders\BookingConfirmationService;
 use App\Services\Orders\TechnicianSlaService;
 use App\Services\Settings\SettingsService;
 use Illuminate\Http\RedirectResponse;
@@ -24,9 +25,11 @@ class CompanySettingsController extends Controller
         $this->authorize('update', $company);
 
         $acceptOverride = $settings->getCompanyRaw($company, 'technician_accept_sla_minutes');
+        $companyConfirmationOverride = $settings->getCompanyRaw($company, 'company_confirmation_sla_minutes');
         $arrivalOverride = $settings->getCompanyRaw($company, 'technician_arrival_sla_minutes');
         $jobDurationOverride = $settings->getCompanyRaw($company, 'default_job_duration_minutes');
         $platformJobDuration = (int) $settings->getGlobal('default_job_duration_minutes', 60);
+        $bookingConfirmation = app(BookingConfirmationService::class);
         $effectiveJobDuration = (int) $settings->getForCompany(
             'default_job_duration_minutes',
             $company,
@@ -57,15 +60,19 @@ class CompanySettingsController extends Controller
             ],
             'sla' => [
                 'technician_accept_sla_minutes' => $acceptOverride !== null ? (int) $acceptOverride : null,
+                'company_confirmation_sla_minutes' => $companyConfirmationOverride !== null ? (int) $companyConfirmationOverride : null,
                 'technician_arrival_sla_minutes' => $arrivalOverride !== null ? (int) $arrivalOverride : null,
                 'default_job_duration_minutes' => $jobDurationOverride !== null ? (int) $jobDurationOverride : null,
                 'effective_accept_minutes' => $sla->acceptSlaMinutes($company),
+                'effective_company_confirmation_minutes' => $bookingConfirmation->companyConfirmationSlaMinutes($company),
                 'effective_arrival_minutes' => $sla->arrivalSlaMinutes($company),
                 'effective_job_duration_minutes' => $effectiveJobDuration > 0 ? $effectiveJobDuration : 60,
                 'platform_accept_minutes' => $sla->acceptSlaMinutes(null),
+                'platform_company_confirmation_minutes' => $bookingConfirmation->companyConfirmationSlaMinutes(null),
                 'platform_arrival_minutes' => $sla->arrivalSlaMinutes(null),
                 'platform_job_duration_minutes' => $platformJobDuration > 0 ? $platformJobDuration : 60,
                 'accept_overridden' => $settings->companyHasOverride($company, 'technician_accept_sla_minutes'),
+                'company_confirmation_overridden' => $settings->companyHasOverride($company, 'company_confirmation_sla_minutes'),
                 'arrival_overridden' => $settings->companyHasOverride($company, 'technician_arrival_sla_minutes'),
                 'job_duration_overridden' => $settings->companyHasOverride($company, 'default_job_duration_minutes'),
             ],
@@ -93,7 +100,14 @@ class CompanySettingsController extends Controller
             $company,
             'technician_accept_sla_minutes',
             $slaInput['technician_accept_sla_minutes'] ?? null,
-            'Minutes allowed for technician to accept after assignment'
+            'Minutes allowed for technician booking confirmation before company alert'
+        );
+        $this->persistCompanySla(
+            $settings,
+            $company,
+            'company_confirmation_sla_minutes',
+            $slaInput['company_confirmation_sla_minutes'] ?? null,
+            'Minutes allowed for company processing before platform escalation'
         );
         $this->persistCompanySla(
             $settings,

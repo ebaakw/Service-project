@@ -52,7 +52,9 @@ class OrderAwaitingAccept implements ShouldBroadcast
             'company_id' => $order->company_id,
             'technician_id' => $order->technician_id,
             'status' => $order->status->value,
+            'confirmation_state' => $order->confirmation_state?->value ?? 'awaiting_technician',
             'assigned_at' => $order->assigned_at?->toIso8601String(),
+            'awaiting_technician_response' => true,
         ];
     }
 }

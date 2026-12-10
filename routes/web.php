@@ -211,6 +211,8 @@ Route::middleware(['auth', 'verified', 'company.user', 'company.resolve'])->pref
         ->name('orders.assign-technician');
     Route::patch('orders/{order}/status', [CompanyOrderController::class, 'updateStatus'])
         ->name('orders.update-status');
+    Route::post('orders/{order}/confirm-booking', [CompanyOrderController::class, 'confirmBooking'])
+        ->name('orders.confirm-booking');
     Route::post('orders/{order}/items', [CompanyOrderItemController::class, 'store'])
         ->name('orders.items.store');
     Route::delete('orders/{order}/items/{item}', [CompanyOrderItemController::class, 'destroy'])

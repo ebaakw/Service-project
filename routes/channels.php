@@ -32,3 +32,7 @@ Broadcast::channel('order.{orderId}', function (User $user, int $orderId): bool 
 
     return $order !== null && Gate::forUser($user)->allows('view', $order);
 });
+
+Broadcast::channel('platform.orders', function (User $user): bool {
+    return $user->isPlatformAdmin();
+});

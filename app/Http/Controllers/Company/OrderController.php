@@ -2,18 +2,22 @@
 
 namespace App\Http\Controllers\Company;
 
+use App\Enums\BookingConfirmationState;
 use App\Enums\OrderStatus;
+use App\Enums\PaymentStatus;
 use App\Enums\PaymentType;
 use App\Enums\UserStatus;
 use App\Http\Controllers\Controller;
 use App\Models\Order;
 use App\Models\Payment;
 use App\Models\Technician;
+use App\Services\Orders\BookingConfirmationService;
 use App\Services\Orders\OrderAssignmentNotifier;
 use App\Services\Orders\OrderFinalInvoiceDispatchService;
 use App\Services\Orders\OrderStateService;
 use App\Services\Orders\TechnicianOrderValidator;
 use App\Services\Orders\TechnicianQueueService;
+use App\Services\Orders\TechnicianSlaService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -28,6 +32,8 @@ class OrderController extends Controller
         private readonly OrderFinalInvoiceDispatchService $invoiceDispatchService,
         private readonly OrderAssignmentNotifier $orderAssignmentNotifier,
         private readonly TechnicianQueueService $technicianQueueService,
+        private readonly BookingConfirmationService $bookingConfirmationService,
+        private readonly TechnicianSlaService $technicianSlaService,
     ) {}
 
     public function index(Request $request): Response
@@ -39,6 +45,7 @@ class OrderController extends Controller
 
         $search = trim((string) $request->string('search')->toString());
         $status = trim((string) $request->string('status')->toString());
+        $confirmation = trim((string) $request->string('confirmation')->toString());
         $dateFrom = trim((string) $request->string('date_from')->toString());
         $dateTo = trim((string) $request->string('date_to')->toString());
         $hasMessages = $request->boolean('has_messages');
@@ -48,6 +55,8 @@ class OrderController extends Controller
             OrderStatus::cases(),
         );
         $status = in_array($status, $allowedStatuses, true) ? $status : '';
+        $allowedConfirmation = ['awaiting_confirmation', 'escalated'];
+        $confirmation = in_array($confirmation, $allowedConfirmation, true) ? $confirmation : '';
 
         $perPageInput = (int) $request->integer('per_page', 10);
         $perPageAllowList = [10, 25, 50, 100];
@@ -59,6 +68,7 @@ class OrderController extends Controller
                 'customer.user:id,name,name_ar,name_en,email,phone',
                 'technician.user:id,name,name_ar,name_en',
                 'serviceCategory:id,name_ar,name_en',
+                'confirmedBy:id,name,name_ar,name_en',
             ]);
 
         if ($search !== '') {
@@ -91,6 +101,22 @@ class OrderController extends Controller
             $ordersQuery->where('status', $status);
         }
 
+        if ($confirmation === 'awaiting_confirmation') {
+            $ordersQuery
+                ->where('status', OrderStatus::Assigned)
+                ->where('inspection_payment_status', PaymentStatus::Paid)
+                ->whereNull('accepted_at')
+                ->where(function ($query): void {
+                    $query->whereNull('confirmation_state')
+                        ->orWhere('confirmation_state', BookingConfirmationState::AwaitingTechnician->value);
+                });
+        } elseif ($confirmation === 'escalated') {
+            $ordersQuery
+                ->where('status', OrderStatus::Assigned)
+                ->whereNull('accepted_at')
+                ->where('confirmation_state', BookingConfirmationState::EscalatedToCompany->value);
+        }
+
         if ($dateFrom !== '') {
             $ordersQuery->whereDate('created_at', '>=', $dateFrom);
         }
@@ -104,19 +130,60 @@ class OrderController extends Controller
                 ->whereNotNull('last_message_at')
                 ->orderByDesc('last_message_at')
                 ->orderByDesc('id');
+        } elseif ($confirmation !== '') {
+            $ordersQuery->orderBy('assigned_at')->orderBy('id');
         } else {
             $ordersQuery->orderByDesc('id');
         }
 
         $orders = $ordersQuery
             ->paginate($perPage)
+            ->through(function (Order $order): Order {
+                $order->setAttribute(
+                    'waiting_seconds',
+                    $this->bookingConfirmationService->waitingSeconds($order),
+                );
+                $order->setAttribute(
+                    'response_deadline_minutes',
+                    $this->technicianSlaService->acceptSlaMinutesForOrder($order),
+                );
+                $order->setAttribute(
+                    'can_confirm_booking',
+                    $order->status === OrderStatus::Assigned && $order->accepted_at === null,
+                );
+
+                return $order;
+            })
             ->withQueryString();
+
+        $awaitingCount = Order::query()
+            ->where('company_id', $companyId)
+            ->where('status', OrderStatus::Assigned)
+            ->where('inspection_payment_status', PaymentStatus::Paid)
+            ->whereNull('accepted_at')
+            ->where(function ($query): void {
+                $query->whereNull('confirmation_state')
+                    ->orWhere('confirmation_state', BookingConfirmationState::AwaitingTechnician->value);
+            })
+            ->count();
+
+        $escalatedCount = Order::query()
+            ->where('company_id', $companyId)
+            ->where('status', OrderStatus::Assigned)
+            ->whereNull('accepted_at')
+            ->where('confirmation_state', BookingConfirmationState::EscalatedToCompany->value)
+            ->count();
 
         return Inertia::render('Company/Orders/Index', [
             'orders' => $orders,
+            'confirmationSummary' => [
+                'awaiting_confirmation' => $awaitingCount,
+                'escalated' => $escalatedCount,
+            ],
             'filters' => [
                 'search' => $search,
                 'status' => $status,
+                'confirmation' => $confirmation,
                 'date_from' => $dateFrom,
                 'date_to' => $dateTo,
                 'has_messages' => $hasMessages,
@@ -139,6 +206,7 @@ class OrderController extends Controller
             'payments',
             'invoices',
             'statusHistories.changedBy:id,name',
+            'confirmedBy:id,name,name_ar,name_en',
         ]);
 
         $technicians = Technician::query()
@@ -156,6 +224,19 @@ class OrderController extends Controller
             ->orderByDesc('id')
             ->first();
 
+        $order->setAttribute(
+            'waiting_seconds',
+            $this->bookingConfirmationService->waitingSeconds($order),
+        );
+        $order->setAttribute(
+            'response_deadline_minutes',
+            $this->technicianSlaService->acceptSlaMinutesForOrder($order),
+        );
+        $order->setAttribute(
+            'can_confirm_booking',
+            $order->status === OrderStatus::Assigned && $order->accepted_at === null,
+        );
+
         return Inertia::render('Company/Orders/Show', [
             'order' => $order,
             'inspectionPayment' => $inspectionPayment,
@@ -164,6 +245,25 @@ class OrderController extends Controller
             'messagesIndexUrl' => route('company.orders.messages.index', $order),
             'messagesStoreUrl' => route('company.orders.messages.store', $order),
         ]);
+    }
+
+    public function confirmBooking(Request $request, Order $order): RedirectResponse
+    {
+        $this->authorize('updateStatus', $order);
+
+        $validated = $request->validate([
+            'note' => ['nullable', 'string', 'max:5000'],
+        ]);
+
+        $this->bookingConfirmationService->confirmByCompany(
+            $order,
+            $request->user(),
+            $validated['note'] ?? null,
+        );
+
+        return redirect()
+            ->route('company.orders.show', $order)
+            ->with('message', __('orders.confirmation.company_confirmed'));
     }
 
     public function assignTechnician(Request $request, Order $order): RedirectResponse
@@ -211,18 +311,26 @@ class OrderController extends Controller
         $rawStatus = $validated['status'];
         $to = $rawStatus instanceof OrderStatus ? $rawStatus : OrderStatus::from((string) $rawStatus);
 
-        $context = [];
-        if ($to === OrderStatus::Cancelled) {
-            $context['cancellation_reason'] = $validated['cancellation_reason'] ?? null;
-        }
+        if ($to === OrderStatus::Accepted && $order->status === OrderStatus::Assigned) {
+            $this->bookingConfirmationService->confirmByCompany(
+                $order,
+                $request->user(),
+                $validated['note'] ?? null,
+            );
+        } else {
+            $context = [];
+            if ($to === OrderStatus::Cancelled) {
+                $context['cancellation_reason'] = $validated['cancellation_reason'] ?? null;
+            }
 
-        $this->orderStateService->transitionOrFail(
-            $order,
-            $to,
-            $request->user(),
-            $validated['note'] ?? null,
-            $context,
-        );
+            $this->orderStateService->transitionOrFail(
+                $order,
+                $to,
+                $request->user(),
+                $validated['note'] ?? null,
+                $context,
+            );
+        }
 
         return redirect()->route('company.orders.show', $order)->with('message', 'Order status updated.');
     }

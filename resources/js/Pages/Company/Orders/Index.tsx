@@ -14,8 +14,12 @@ type OrderRow = {
     id: number;
     order_number: string;
     status: string;
+    confirmation_state?: string | null;
     queue_position?: number | null;
     estimated_duration_minutes?: number | null;
+    waiting_seconds?: number | null;
+    response_deadline_minutes?: number | null;
+    can_confirm_booking?: boolean;
     inspection_payment_status: string;
     final_payment_status: string;
     created_at: string | null;
@@ -50,11 +54,46 @@ type Paginated<T> = {
 type Filters = {
     search: string;
     status: string;
+    confirmation?: string;
     date_from: string;
     date_to: string;
     has_messages?: boolean;
     per_page?: number;
 };
+
+type ConfirmationSummary = {
+    awaiting_confirmation: number;
+    escalated: number;
+};
+
+function formatWaitDuration(seconds: number | null | undefined, locale: string): string {
+    if (seconds == null) {
+        return '—';
+    }
+
+    const total = Math.max(0, Math.floor(seconds));
+    const hours = Math.floor(total / 3600);
+    const minutes = Math.floor((total % 3600) / 60);
+    const secs = total % 60;
+
+    if (locale === 'ar') {
+        if (hours > 0) {
+            return `${hours}س ${minutes}د`;
+        }
+        if (minutes > 0) {
+            return `${minutes}د ${secs}ث`;
+        }
+        return `${secs}ث`;
+    }
+
+    if (hours > 0) {
+        return `${hours}h ${minutes}m`;
+    }
+    if (minutes > 0) {
+        return `${minutes}m ${secs}s`;
+    }
+    return `${secs}s`;
+}
 
 function localizedName(
     locale: string,
@@ -123,9 +162,11 @@ function paymentStatusVariant(status: string) {
 export default function CompanyOrdersIndex({
     orders,
     filters,
+    confirmationSummary,
 }: {
     orders: Paginated<OrderRow>;
     filters: Filters;
+    confirmationSummary?: ConfirmationSummary;
 }) {
     const page = usePage<PageProps>().props;
     const t = page.t?.orders ?? {};
@@ -134,9 +175,11 @@ export default function CompanyOrdersIndex({
     const isRtl = page.direction === 'rtl';
     const statusLabels = page.enumLabels?.order_status ?? {};
     const paymentLabels = page.enumLabels?.payment_status ?? {};
+    const confirmationLabels = page.enumLabels?.booking_confirmation_state ?? {};
 
     const [search, setSearch] = useState(filters.search ?? '');
     const [status, setStatus] = useState(filters.status ?? '');
+    const [confirmation, setConfirmation] = useState(filters.confirmation ?? '');
     const [dateFrom, setDateFrom] = useState(filters.date_from ?? '');
     const [dateTo, setDateTo] = useState(filters.date_to ?? '');
     const [hasMessages, setHasMessages] = useState(Boolean(filters.has_messages));
@@ -146,18 +189,20 @@ export default function CompanyOrdersIndex({
     const hasActiveFilters = Boolean(
         (filters.search ?? '').trim()
             || (filters.status ?? '').trim()
+            || (filters.confirmation ?? '').trim()
             || (filters.date_from ?? '').trim()
             || (filters.date_to ?? '').trim()
             || filters.has_messages,
     );
 
-    const applyFilters = (nextPerPage = perPage) => {
+    const applyFilters = (nextPerPage = perPage, nextConfirmation = confirmation) => {
         setIsFiltering(true);
         router.get(
             route('company.orders.index'),
             {
                 search: search || undefined,
                 status: status || undefined,
+                confirmation: nextConfirmation || undefined,
                 date_from: dateFrom || undefined,
                 date_to: dateTo || undefined,
                 has_messages: hasMessages ? 1 : undefined,
@@ -175,6 +220,7 @@ export default function CompanyOrdersIndex({
     const resetFilters = () => {
         setSearch('');
         setStatus('');
+        setConfirmation('');
         setDateFrom('');
         setDateTo('');
         setHasMessages(false);
@@ -257,10 +303,41 @@ export default function CompanyOrdersIndex({
                 searchText: (r) => `${statusLabels[r.status] ?? ''} ${r.status}`.trim(),
             },
             {
+                id: 'confirmation',
+                key: 'confirmation',
+                label: t.col_confirmation ?? 'Confirmation',
+                header: t.col_confirmation ?? 'Confirmation',
+                render: (r) => (
+                    <StatusBadge
+                        variant={
+                            r.confirmation_state === 'escalated_to_company'
+                                ? 'warning'
+                                : r.confirmation_state === 'confirmed'
+                                    ? 'success'
+                                    : 'primary'
+                        }
+                        pill
+                    >
+                        {r.confirmation_state
+                            ? (confirmationLabels[r.confirmation_state] ?? r.confirmation_state)
+                            : (t.confirmation_all ?? '—')}
+                    </StatusBadge>
+                ),
+                searchText: (r) => `${confirmationLabels[r.confirmation_state ?? ''] ?? ''} ${r.confirmation_state ?? ''}`.trim(),
+            },
+            {
+                id: 'waiting_duration',
+                key: 'waiting_duration',
+                label: t.col_waiting_duration ?? 'Response wait',
+                header: t.col_waiting_duration ?? 'Response wait',
+                render: (r) => <span dir="ltr">{formatWaitDuration(r.waiting_seconds, locale)}</span>,
+                searchText: (r) => (r.waiting_seconds != null ? String(r.waiting_seconds) : ''),
+            },
+            {
                 id: 'queue_position',
                 key: 'queue_position',
-                label: t.col_queue_position ?? 'Queue #',
-                header: t.col_queue_position ?? 'Queue #',
+                label: t.col_waiting_list_position ?? t.col_queue_position ?? 'Waiting list #',
+                header: t.col_waiting_list_position ?? t.col_queue_position ?? 'Waiting list #',
                 render: (r) => <span dir="ltr">{r.queue_position ?? '—'}</span>,
                 searchText: (r) => (r.queue_position != null ? String(r.queue_position) : ''),
             },
@@ -319,11 +396,24 @@ export default function CompanyOrdersIndex({
                         <Link href={route('company.orders.show', r.id)} className="btn btn-outline-primary btn-sm">
                             {t.view ?? 'View'}
                         </Link>
+                        {r.can_confirm_booking ? (
+                            <button
+                                type="button"
+                                className="btn btn-outline-success btn-sm"
+                                onClick={() =>
+                                    router.post(route('company.orders.confirm-booking', r.id), {}, {
+                                        preserveScroll: true,
+                                    })
+                                }
+                            >
+                                {t.confirm_booking ?? 'Confirm booking'}
+                            </button>
+                        ) : null}
                     </div>
                 ),
             },
         ],
-        [locale, paymentLabels, statusLabels, t],
+        [confirmationLabels, locale, paymentLabels, statusLabels, t],
     );
 
     const resolvedVisibleColumnIds = visibleColumnIds.length > 0 ? visibleColumnIds : tableColumns.map((c) => c.id);
@@ -338,6 +428,41 @@ export default function CompanyOrdersIndex({
             }
         >
             <Head title={t.page_title ?? 'Orders'} />
+
+            <div className="row mb-3">
+                <div className="col-md-6 mb-2">
+                    <button
+                        type="button"
+                        className={`btn btn-block ${confirmation === 'awaiting_confirmation' ? 'btn-primary' : 'btn-outline-primary'}`}
+                        onClick={() => {
+                            const next = confirmation === 'awaiting_confirmation' ? '' : 'awaiting_confirmation';
+                            setConfirmation(next);
+                            applyFilters(perPage, next);
+                        }}
+                    >
+                        {t.summary_awaiting ?? 'Awaiting confirmation'}
+                        <span className="badge badge-light mx-2" dir="ltr">
+                            {confirmationSummary?.awaiting_confirmation ?? 0}
+                        </span>
+                    </button>
+                </div>
+                <div className="col-md-6 mb-2">
+                    <button
+                        type="button"
+                        className={`btn btn-block ${confirmation === 'escalated' ? 'btn-warning' : 'btn-outline-warning'}`}
+                        onClick={() => {
+                            const next = confirmation === 'escalated' ? '' : 'escalated';
+                            setConfirmation(next);
+                            applyFilters(perPage, next);
+                        }}
+                    >
+                        {t.summary_escalated ?? 'Referred to company'}
+                        <span className="badge badge-light mx-2" dir="ltr">
+                            {confirmationSummary?.escalated ?? 0}
+                        </span>
+                    </button>
+                </div>
+            </div>
 
             <div className={hasActiveFilters ? 'card card-outline card-primary' : 'card card-outline card-primary collapsed-card'}>
                 <div className="card-header" data-card-widget="collapse" style={{ cursor: 'pointer' }}>
@@ -390,6 +515,20 @@ export default function CompanyOrdersIndex({
                                         {label}
                                     </option>
                                 ))}
+                            </select>
+                        </div>
+
+                        <div className="col-sm-12 col-md-3 mb-3">
+                            <label className="small text-muted">{t.col_confirmation ?? 'Confirmation'}</label>
+                            <select
+                                className="custom-select"
+                                value={confirmation}
+                                onChange={(e) => setConfirmation(e.target.value)}
+                                style={{ textAlign: isRtl ? 'right' : 'left' }}
+                            >
+                                <option value="">{t.confirmation_all ?? 'All confirmation states'}</option>
+                                <option value="awaiting_confirmation">{t.confirmation_awaiting ?? 'Awaiting confirmation'}</option>
+                                <option value="escalated">{t.confirmation_escalated ?? 'Referred to company'}</option>
                             </select>
                         </div>
 

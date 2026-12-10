@@ -194,7 +194,7 @@ class TechnicianOrderActionsTest extends TestCase
         $history = collect($response->json('order.status_histories'))->first();
         $this->assertIsArray($history);
         $this->assertSame('تم دفع رسوم المعاينة', $history['note']);
-        $this->assertSame('تم تعيين فني', $history['new_status_label']);
+        $this->assertSame('بانتظار تأكيد الحجز', $history['new_status_label']);
         $this->assertNotEmpty($history['title']);
         $this->assertNotEmpty($history['created_at_label']);
         $this->assertSame('system', $history['changed_by']['role']);
@@ -204,7 +204,7 @@ class TechnicianOrderActionsTest extends TestCase
             ->assertOk();
         $enHistory = collect($en->json('order.status_histories'))->first();
         $this->assertSame('Inspection fee paid', $enHistory['note']);
-        $this->assertSame('Technician assigned', $enHistory['new_status_label']);
+        $this->assertSame('Awaiting booking confirmation', $enHistory['new_status_label']);
         $this->assertNotEmpty($enHistory['created_at_label']);
     }
 
@@ -226,6 +226,11 @@ class TechnicianOrderActionsTest extends TestCase
         ]);
 
         Sanctum::actingAs($ctx['technicianUser']);
+
+        $this->postJson('/api/v1/technician/orders/'.$order->getKey().'/confirm')
+            ->assertOk()
+            ->assertJsonPath('order.status', 'accepted')
+            ->assertJsonPath('order.awaiting_technician_response', false);
 
         $this->patchJson('/api/v1/technician/orders/'.$order->getKey().'/status', [
             'status' => 'accepted',

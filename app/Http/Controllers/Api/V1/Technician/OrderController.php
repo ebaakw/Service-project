@@ -11,6 +11,7 @@ use App\Http\Requests\Api\V1\Technician\UpdateOrderStatusRequest;
 use App\Http\Resources\Api\V1\OrderResource;
 use App\Models\Order;
 use App\Models\OrderOffer;
+use App\Services\Orders\BookingConfirmationService;
 use App\Services\Orders\OrderStateService;
 use App\Services\Orders\TechnicianQueueService;
 use Carbon\Carbon;
@@ -24,6 +25,7 @@ class OrderController extends Controller
     public function __construct(
         private readonly OrderStateService $orderStateService,
         private readonly TechnicianQueueService $technicianQueueService,
+        private readonly BookingConfirmationService $bookingConfirmationService,
     ) {}
 
     public function index(ListOrdersRequest $request): JsonResponse
@@ -102,6 +104,21 @@ class OrderController extends Controller
 
         $rawStatus = $validated['status'];
         $to = $rawStatus instanceof OrderStatus ? $rawStatus : OrderStatus::from((string) $rawStatus);
+
+        // Phase 01: awaiting confirmation must use dedicated confirm/escalate endpoints.
+        if ($order->status === OrderStatus::Assigned && $order->accepted_at === null) {
+            if ($to === OrderStatus::Accepted) {
+                throw ValidationException::withMessages([
+                    'status' => __('orders.confirmation.use_confirm_endpoint'),
+                ]);
+            }
+
+            if ($to === OrderStatus::Cancelled) {
+                throw ValidationException::withMessages([
+                    'status' => __('orders.confirmation.cancel_blocked_for_technician'),
+                ]);
+            }
+        }
 
         $context = [];
         if ($to === OrderStatus::Cancelled) {

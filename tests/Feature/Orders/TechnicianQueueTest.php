@@ -319,15 +319,17 @@ class TechnicianQueueTest extends TestCase
         ['company' => $company, 'category' => $category, 'technician' => $technician, 'technicianUser' => $technicianUser] = $this->seedTechnician();
         $technician->forceFill(['is_accepting_orders' => false])->save();
 
+        // Cancel after confirmation — technicians cannot cancel while awaiting booking confirmation.
         $first = Order::factory()->create([
             'company_id' => $company->getKey(),
             'technician_id' => $technician->getKey(),
             'service_category_id' => $category->getKey(),
-            'status' => OrderStatus::Assigned,
+            'status' => OrderStatus::Accepted,
             'inspection_payment_status' => PaymentStatus::Paid,
             'queue_position' => 1,
             'scheduled_at' => now()->addHour(),
             'assigned_at' => now()->subHour(),
+            'accepted_at' => now()->subMinutes(50),
             'estimated_duration_minutes' => 60,
         ]);
 
@@ -340,6 +342,7 @@ class TechnicianQueueTest extends TestCase
             'queue_position' => 2,
             'scheduled_at' => now()->addHours(2),
             'assigned_at' => now()->subMinutes(30),
+            'accepted_at' => now()->subMinutes(20),
             'estimated_duration_minutes' => 60,
         ]);
 

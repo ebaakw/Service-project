@@ -5,8 +5,8 @@ return [
         'pending_payment' => 'Pending inspection payment',
         'paid_inspection' => 'Inspection fee paid',
         'searching_technician' => 'Searching for technician',
-        'assigned' => 'Technician assigned',
-        'accepted' => 'Accepted',
+        'assigned' => 'Awaiting booking confirmation',
+        'accepted' => 'Booking confirmed',
         'technician_on_way' => 'Technician on the way',
         'arrived' => 'Arrived',
         'started' => 'Started',
@@ -14,6 +14,22 @@ return [
         'completed' => 'Completed',
         'cancelled' => 'Cancelled',
         'expired' => 'Expired',
+    ],
+    'booking_confirmation_state' => [
+        'awaiting_technician' => 'Awaiting technician confirmation',
+        'escalated_to_company' => 'Referred to company',
+        'confirmed' => 'Confirmed',
+    ],
+    'booking_confirmed_by_role' => [
+        'technician' => 'Technician',
+        'company' => 'Company',
+        'platform' => 'Platform',
+    ],
+    'booking_escalation_status' => [
+        'none' => 'None',
+        'pending_company' => 'Pending company review',
+        'resolved' => 'Resolved',
+        'escalated_to_platform' => 'Escalated to platform',
     ],
     'technician_availability' => [
         'offline' => 'Offline',

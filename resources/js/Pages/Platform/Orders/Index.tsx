@@ -37,10 +37,17 @@ type Paginated<T> = {
 type Filters = {
     search: string;
     status: string;
+    confirmation?: string;
     date_from: string;
     date_to: string;
     has_messages?: boolean;
     per_page?: number;
+};
+
+type ConfirmationSummary = {
+    awaiting_confirmation: number;
+    escalated: number;
+    platform_escalated: number;
 };
 
 function localizedName(
@@ -87,9 +94,11 @@ function orderStatusVariant(status: string) {
 export default function PlatformOrdersIndex({
     orders,
     filters,
+    confirmationSummary,
 }: {
     orders: Paginated<Row>;
     filters: Filters;
+    confirmationSummary?: ConfirmationSummary;
 }) {
     const page = usePage<PageProps>().props;
     const t = page.t?.orders ?? {};
@@ -98,6 +107,7 @@ export default function PlatformOrdersIndex({
     const isRtl = page.direction === 'rtl';
     const statusLabels = page.enumLabels?.order_status ?? {};
     const [search, setSearch] = useState(filters.search ?? '');
+    const [confirmation, setConfirmation] = useState(filters.confirmation ?? '');
     const [status, setStatus] = useState(filters.status ?? '');
     const [dateFrom, setDateFrom] = useState(filters.date_from ?? '');
     const [dateTo, setDateTo] = useState(filters.date_to ?? '');
@@ -108,18 +118,20 @@ export default function PlatformOrdersIndex({
     const hasActiveFilters = Boolean(
         (filters.search ?? '').trim()
             || (filters.status ?? '').trim()
+            || (filters.confirmation ?? '').trim()
             || (filters.date_from ?? '').trim()
             || (filters.date_to ?? '').trim()
             || filters.has_messages,
     );
 
-    const applyFilters = (nextPerPage = perPage) => {
+    const applyFilters = (nextPerPage = perPage, nextConfirmation = confirmation) => {
         setIsFiltering(true);
         router.get(
             route('platform.orders.index'),
             {
                 search: search || undefined,
                 status: status || undefined,
+                confirmation: nextConfirmation || undefined,
                 date_from: dateFrom || undefined,
                 date_to: dateTo || undefined,
                 has_messages: hasMessages ? 1 : undefined,
@@ -137,6 +149,7 @@ export default function PlatformOrdersIndex({
     const resetFilters = () => {
         setSearch('');
         setStatus('');
+        setConfirmation('');
         setDateFrom('');
         setDateTo('');
         setHasMessages(false);
@@ -270,6 +283,57 @@ export default function PlatformOrdersIndex({
             }
         >
             <Head title={t.page_title ?? 'Orders'} />
+
+            <div className="row mb-3">
+                <div className="col-md-4 mb-2">
+                    <button
+                        type="button"
+                        className={`btn btn-block ${confirmation === 'awaiting_confirmation' ? 'btn-primary' : 'btn-outline-primary'}`}
+                        onClick={() => {
+                            const next = confirmation === 'awaiting_confirmation' ? '' : 'awaiting_confirmation';
+                            setConfirmation(next);
+                            applyFilters(perPage, next);
+                        }}
+                    >
+                        {t.summary_awaiting ?? 'Awaiting confirmation'}
+                        <span className="badge badge-light mx-2" dir="ltr">
+                            {confirmationSummary?.awaiting_confirmation ?? 0}
+                        </span>
+                    </button>
+                </div>
+                <div className="col-md-4 mb-2">
+                    <button
+                        type="button"
+                        className={`btn btn-block ${confirmation === 'escalated' ? 'btn-warning' : 'btn-outline-warning'}`}
+                        onClick={() => {
+                            const next = confirmation === 'escalated' ? '' : 'escalated';
+                            setConfirmation(next);
+                            applyFilters(perPage, next);
+                        }}
+                    >
+                        {t.summary_escalated ?? 'Referred to company'}
+                        <span className="badge badge-light mx-2" dir="ltr">
+                            {confirmationSummary?.escalated ?? 0}
+                        </span>
+                    </button>
+                </div>
+                <div className="col-md-4 mb-2">
+                    <button
+                        type="button"
+                        className={`btn btn-block ${confirmation === 'platform_escalated' ? 'btn-danger' : 'btn-outline-danger'}`}
+                        onClick={() => {
+                            const next = confirmation === 'platform_escalated' ? '' : 'platform_escalated';
+                            setConfirmation(next);
+                            applyFilters(perPage, next);
+                        }}
+                    >
+                        {t.summary_platform_escalated ?? 'Escalated to platform'}
+                        <span className="badge badge-light mx-2" dir="ltr">
+                            {confirmationSummary?.platform_escalated ?? 0}
+                        </span>
+                    </button>
+                </div>
+            </div>
 
             <div className={hasActiveFilters ? 'card card-outline card-primary' : 'card card-outline card-primary collapsed-card'}>
                 <div className="card-header" data-card-widget="collapse" style={{ cursor: 'pointer' }}>

@@ -2,12 +2,15 @@
 
 namespace App\Http\Resources\Api\V1;
 
+use App\Enums\BookingConfirmationState;
 use App\Enums\OrderOfferStatus;
 use App\Enums\OrderStatus;
 use App\Enums\PaymentStatus;
 use App\Models\OrderOffer;
+use App\Services\Orders\BookingConfirmationService;
 use App\Services\Orders\OrderStateService;
 use App\Services\Orders\TechnicianQueueService;
+use App\Services\Orders\TechnicianSlaService;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -32,6 +35,14 @@ class OrderResource extends JsonResource
 
         $canCancel = in_array(OrderStatus::Cancelled->value, $nextValues, true)
             && (! $isAssignedToMe || ! $acceptingOrders);
+
+        $confirmation = app(BookingConfirmationService::class);
+        $awaitingTechnicianResponse = $isAssignedToMe && $confirmation->isAwaitingTechnicianResponse($this->resource);
+        $canEscalate = $awaitingTechnicianResponse;
+        $canAccept = $isAssignedToMe && $status === OrderStatus::Assigned && $this->accepted_at === null;
+        $waitingSeconds = $confirmation->waitingSeconds($this->resource);
+        $slaMinutes = app(TechnicianSlaService::class)->acceptSlaMinutesForOrder($this->resource);
+        $companySlaMinutes = $confirmation->companyConfirmationSlaMinutesForOrder($this->resource);
 
         $orderNumber = $request->user()?->isTechnician()
             ? $this->resource->shortOrderNumber()
@@ -87,6 +98,9 @@ class OrderResource extends JsonResource
                 : null,
             'inspection_paid_banner' => $this->inspectionPaymentBanner(),
             'accepted_at' => $this->accepted_at?->toIso8601String(),
+            'confirmation' => $this->confirmationPayload($waitingSeconds, $slaMinutes, $companySlaMinutes),
+            'awaiting_technician_response' => $awaitingTechnicianResponse,
+            'confirmed_by' => $this->confirmedByPayload(),
             'technician_on_way_at' => $this->technician_on_way_at?->toIso8601String(),
             'arrived_at' => $this->arrived_at?->toIso8601String(),
             'quote_accepted_at' => $this->quote_accepted_at?->toIso8601String(),
@@ -95,7 +109,8 @@ class OrderResource extends JsonResource
                 && $status?->value === OrderStatus::WaitingCustomerPayment->value
                 && $this->final_payment_status?->value !== 'paid',
             'can_review' => $status?->value === OrderStatus::Completed->value,
-            'can_accept' => $isAssignedToMe && $status === OrderStatus::Assigned,
+            'can_accept' => $canAccept,
+            'can_escalate_to_company' => $canEscalate,
             'can_start_trip' => $isAssignedToMe && in_array(OrderStatus::TechnicianOnWay->value, $nextValues, true),
             'can_mark_arrived' => $isAssignedToMe && in_array(OrderStatus::Arrived->value, $nextValues, true),
             'can_move_to_payment' => $isAssignedToMe && in_array(OrderStatus::WaitingCustomerPayment->value, $nextValues, true),
@@ -178,6 +193,29 @@ class OrderResource extends JsonResource
             return null;
         }
 
+        if ($this->confirmation_state === BookingConfirmationState::EscalatedToCompany
+            && $this->accepted_at === null) {
+            return [
+                'show' => true,
+                'tone' => 'warning',
+                'icon' => 'building',
+                'title' => __('orders.customer.company_followup_title'),
+                'message' => __('orders.customer.company_followup_message'),
+                'badge' => __('orders.customer.company_followup_badge'),
+            ];
+        }
+
+        if ($this->status === OrderStatus::Assigned && $this->accepted_at === null) {
+            return [
+                'show' => true,
+                'tone' => 'info',
+                'icon' => 'clock',
+                'title' => __('orders.customer.awaiting_confirmation_title'),
+                'message' => __('orders.customer.awaiting_confirmation_message'),
+                'badge' => __('orders.customer.awaiting_confirmation_badge'),
+            ];
+        }
+
         return [
             'show' => true,
             'tone' => 'success',
@@ -185,6 +223,66 @@ class OrderResource extends JsonResource
             'title' => __('orders.customer.inspection_paid_title'),
             'message' => __('orders.customer.inspection_paid_message'),
             'badge' => __('orders.customer.inspection_paid_badge'),
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function confirmationPayload(?int $waitingSeconds, int $slaMinutes, int $companySlaMinutes): array
+    {
+        $state = $this->confirmation_state;
+        $companyAnchor = $this->escalated_at ?? $this->accept_sla_breached_at;
+
+        return [
+            'state' => $state?->value,
+            'state_label' => $state?->label(),
+            'escalation_status' => $this->escalation_status?->value,
+            'escalation_status_label' => $this->escalation_status?->label(),
+            'escalated_at' => $this->escalated_at?->toIso8601String(),
+            'escalation_reason' => $this->escalation_reason,
+            'escalation_handled_at' => $this->escalation_handled_at?->toIso8601String(),
+            'platform_escalated_at' => $this->platform_escalated_at?->toIso8601String(),
+            'confirmed_by_role' => $this->confirmed_by_role?->value,
+            'confirmed_by_role_label' => $this->confirmed_by_role?->label(),
+            'confirmation_response_seconds' => $this->confirmation_response_seconds !== null
+                ? (int) $this->confirmation_response_seconds
+                : null,
+            'waiting_seconds' => $waitingSeconds,
+            'response_deadline_minutes' => $slaMinutes,
+            'response_deadline_at' => $this->assigned_at !== null
+                ? $this->assigned_at->copy()->addMinutes($slaMinutes)->toIso8601String()
+                : null,
+            'company_processing_deadline_minutes' => $companySlaMinutes,
+            'company_processing_deadline_at' => $companyAnchor !== null
+                ? $companyAnchor->copy()->addMinutes($companySlaMinutes)->toIso8601String()
+                : null,
+        ];
+    }
+
+    /**
+     * @return array{id: int, name: string|null, role: string|null}|null
+     */
+    private function confirmedByPayload(): ?array
+    {
+        if ($this->confirmed_by_user_id === null) {
+            return null;
+        }
+
+        if (! $this->relationLoaded('confirmedBy') || $this->confirmedBy === null) {
+            return [
+                'id' => (int) $this->confirmed_by_user_id,
+                'name' => null,
+                'role' => $this->confirmed_by_role?->value,
+            ];
+        }
+
+        $user = $this->confirmedBy;
+
+        return [
+            'id' => (int) $user->getKey(),
+            'name' => $user->localized('name') ?: $user->name,
+            'role' => $this->confirmed_by_role?->value,
         ];
     }
 

@@ -25,6 +25,7 @@ use App\Http\Controllers\Api\V1\Public\PublicContentPageController;
 use App\Http\Controllers\Api\V1\Public\PublicPortfolioProjectController;
 use App\Http\Controllers\Api\V1\Technician\AuthController as TechnicianAuthController;
 use App\Http\Controllers\Api\V1\Technician\AvailabilityController as TechnicianAvailabilityController;
+use App\Http\Controllers\Api\V1\Technician\BookingConfirmationController as TechnicianBookingConfirmationController;
 use App\Http\Controllers\Api\V1\Technician\DeviceController as TechnicianDeviceController;
 use App\Http\Controllers\Api\V1\Technician\JobPreferencesController as TechnicianJobPreferencesController;
 use App\Http\Controllers\Api\V1\Technician\LocationController as TechnicianLocationController;
@@ -157,8 +158,11 @@ Route::prefix('v1')->group(function (): void {
             Route::get('/price-list', [TechnicianPriceListController::class, 'index']);
 
             Route::get('/orders', [TechnicianOrderController::class, 'index']);
+            Route::get('/orders/awaiting-confirmation', [TechnicianBookingConfirmationController::class, 'awaitingResponse']);
             Route::get('/orders/{order}', [TechnicianOrderController::class, 'show']);
             Route::patch('/orders/{order}/status', [TechnicianOrderController::class, 'updateStatus']);
+            Route::post('/orders/{order}/confirm', [TechnicianBookingConfirmationController::class, 'confirm']);
+            Route::post('/orders/{order}/escalate-to-company', [TechnicianBookingConfirmationController::class, 'escalate']);
             Route::patch('/orders/{order}/schedule', [TechnicianOrderScheduleController::class, 'update']);
             Route::get('/orders/{order}/messages', [TechnicianOrderMessageController::class, 'index']);
             Route::post('/orders/{order}/messages', [TechnicianOrderMessageController::class, 'store']);

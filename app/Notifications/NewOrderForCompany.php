@@ -8,6 +8,7 @@ use App\Support\CompanyNotifiables;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Notification;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification as NotificationFacade;
 
 class NewOrderForCompany extends Notification implements ShouldQueue
@@ -58,11 +59,28 @@ class NewOrderForCompany extends Notification implements ShouldQueue
 
     public static function notifyViewers(Order $order): void
     {
-        $recipients = CompanyNotifiables::orderViewers($order);
-        if ($recipients->isEmpty()) {
+        $orderId = (int) $order->getKey();
+
+        $dispatch = static function () use ($orderId): void {
+            $fresh = Order::query()->find($orderId);
+            if ($fresh === null) {
+                return;
+            }
+
+            $recipients = CompanyNotifiables::orderViewers($fresh);
+            if ($recipients->isEmpty()) {
+                return;
+            }
+
+            NotificationFacade::send($recipients, new self($fresh));
+        };
+
+        if (DB::transactionLevel() > 0) {
+            DB::afterCommit($dispatch);
+
             return;
         }
 
-        NotificationFacade::send($recipients, new self($order));
+        $dispatch();
     }
 }

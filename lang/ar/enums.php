@@ -5,8 +5,8 @@ return [
         'pending_payment' => 'بانتظار دفع رسوم الفحص',
         'paid_inspection' => 'تم دفع رسوم الفحص',
         'searching_technician' => 'جاري البحث عن فني',
-        'assigned' => 'تم تعيين فني',
-        'accepted' => 'تم قبول الطلب',
+        'assigned' => 'بانتظار تأكيد الحجز',
+        'accepted' => 'تم تأكيد الحجز',
         'technician_on_way' => 'الفني في الطريق',
         'arrived' => 'وصل الفني',
         'started' => 'بدأ العمل',
@@ -14,6 +14,22 @@ return [
         'completed' => 'مكتمل',
         'cancelled' => 'ملغي',
         'expired' => 'منتهي',
+    ],
+    'booking_confirmation_state' => [
+        'awaiting_technician' => 'بانتظار تأكيد الفني',
+        'escalated_to_company' => 'محال إلى الشركة',
+        'confirmed' => 'مؤكد',
+    ],
+    'booking_confirmed_by_role' => [
+        'technician' => 'الفني',
+        'company' => 'الشركة',
+        'platform' => 'المنصة',
+    ],
+    'booking_escalation_status' => [
+        'none' => 'لا يوجد',
+        'pending_company' => 'بانتظار مراجعة الشركة',
+        'resolved' => 'تمت المعالجة',
+        'escalated_to_platform' => 'مُصعَّد للمنصة',
     ],
     'technician_availability' => [
         'offline' => 'غير متصل',

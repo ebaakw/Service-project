@@ -76,6 +76,9 @@ class HandleInertiaRequests extends Middleware
             't' => $sharedTranslations,
             'enumLabels' => [
                 'order_status' => Lang::get('enums.order_status'),
+                'booking_confirmation_state' => Lang::get('enums.booking_confirmation_state'),
+                'booking_confirmed_by_role' => Lang::get('enums.booking_confirmed_by_role'),
+                'booking_escalation_status' => Lang::get('enums.booking_escalation_status'),
                 'technician_availability' => Lang::get('enums.technician_availability'),
                 'technician_review_status' => Lang::get('enums.technician_review_status'),
                 'invoice_status' => Lang::get('enums.invoice_status'),

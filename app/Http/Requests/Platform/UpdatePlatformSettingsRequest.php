@@ -36,6 +36,7 @@ class UpdatePlatformSettingsRequest extends FormRequest
             'settings.currency' => ['nullable', 'string', 'max:10'],
             'settings.order_offer_expiry_minutes' => ['nullable', 'integer', 'min:1'],
             'settings.technician_accept_sla_minutes' => ['nullable', 'integer', 'min:1'],
+            'settings.company_confirmation_sla_minutes' => ['nullable', 'integer', 'min:1'],
             'settings.technician_arrival_sla_minutes' => ['nullable', 'integer', 'min:1'],
             'settings.platform_commission_percentage' => ['nullable', 'numeric', 'min:0'],
             'settings.support_phone' => ['nullable', 'string', 'max:50'],

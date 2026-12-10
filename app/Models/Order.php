@@ -2,6 +2,9 @@
 
 namespace App\Models;
 
+use App\Enums\BookingConfirmationState;
+use App\Enums\BookingConfirmedByRole;
+use App\Enums\BookingEscalationStatus;
 use App\Enums\OrderStatus;
 use App\Enums\PaymentStatus;
 use Database\Factories\OrderFactory;
@@ -58,6 +61,15 @@ class Order extends Model
         'last_message_sender_role',
         'accept_sla_breached_at',
         'accepted_at',
+        'confirmation_state',
+        'confirmed_by_user_id',
+        'confirmed_by_role',
+        'confirmation_response_seconds',
+        'escalated_at',
+        'escalation_reason',
+        'escalation_status',
+        'escalation_handled_at',
+        'platform_escalated_at',
         'technician_on_way_at',
         'arrived_at',
         'quote_accepted_at',
@@ -88,6 +100,13 @@ class Order extends Model
             'last_message_at' => 'datetime',
             'accept_sla_breached_at' => 'datetime',
             'accepted_at' => 'datetime',
+            'confirmation_state' => BookingConfirmationState::class,
+            'confirmed_by_role' => BookingConfirmedByRole::class,
+            'confirmation_response_seconds' => 'integer',
+            'escalated_at' => 'datetime',
+            'escalation_status' => BookingEscalationStatus::class,
+            'escalation_handled_at' => 'datetime',
+            'platform_escalated_at' => 'datetime',
             'technician_on_way_at' => 'datetime',
             'arrived_at' => 'datetime',
             'quote_accepted_at' => 'datetime',
@@ -174,6 +193,11 @@ class Order extends Model
     public function scheduleUpdatedBy(): BelongsTo
     {
         return $this->belongsTo(User::class, 'schedule_updated_by_user_id');
+    }
+
+    public function confirmedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'confirmed_by_user_id');
     }
 
     /**
