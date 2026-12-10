@@ -160,6 +160,7 @@ class OrderController extends Controller
             'serviceCategory',
             'serviceProblem',
             'scheduleUpdatedBy',
+            'confirmedBy',
             'items',
             'payments',
             'statusHistories.changedBy',

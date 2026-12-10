@@ -233,6 +233,8 @@ class OrderResource extends JsonResource
     {
         $state = $this->confirmation_state;
         $companyAnchor = $this->escalated_at ?? $this->accept_sla_breached_at;
+        $viewer = request()->user();
+        $canSeeEscalationReason = $viewer !== null && ! $viewer->isCustomer();
 
         return [
             'state' => $state?->value,
@@ -240,7 +242,8 @@ class OrderResource extends JsonResource
             'escalation_status' => $this->escalation_status?->value,
             'escalation_status_label' => $this->escalation_status?->label(),
             'escalated_at' => $this->escalated_at?->toIso8601String(),
-            'escalation_reason' => $this->escalation_reason,
+            // Internal referral reason — never expose to the customer app.
+            'escalation_reason' => $canSeeEscalationReason ? $this->escalation_reason : null,
             'escalation_handled_at' => $this->escalation_handled_at?->toIso8601String(),
             'platform_escalated_at' => $this->platform_escalated_at?->toIso8601String(),
             'confirmed_by_role' => $this->confirmed_by_role?->value,

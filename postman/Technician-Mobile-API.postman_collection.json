@@ -424,7 +424,7 @@
               "raw": "{\n  \"socket_id\": \"1234.5678\",\n  \"channel_name\": \"private-technician.{{technician_id}}\"\n}"
             },
             "url": "{{base_url}}/api/broadcasting/auth",
-            "description": "Subscribe to `private-technician.{id}`. Events: order.awaiting-accept, order.status-changed, offer.created."
+            "description": "Subscribe to `private-technician.{id}` (also `private-order.{id}` / `private-company.{id}` as needed).\n\n## Phase 01 booking confirmation events\n- `order.awaiting-accept` — after paid assignment; payload: order_id, order_ulid, order_number, company_id, technician_id, status, confirmation_state, assigned_at, awaiting_technician_response=true\n- `booking.confirmed` — after technician/company confirm; awaiting_technician_response=false; includes confirmed_by_role, confirmed_at\n- `booking.escalated-to-company` — after referral; awaiting_technician_response=false; NO escalation_reason in realtime payload\n- `order.status-changed` — existing status transitions\n"
           }
         }
       ]
@@ -563,6 +563,165 @@
             "url": "{{base_url}}/api/v1/technician/order-offers/{{offer_id}}/reject",
             "description": "Optional `response_note`. Does not auto-reassign."
           }
+        }
+      ]
+    },
+    {
+      "name": "Phase 01 — Booking confirmation",
+      "description": "Final Phase 01 contracts (technician).\n\nShared rules with customer app:\n- Paid proof: `inspection_payment_status===\"paid\"` + `inspection_paid_at` + `payments[]` inspection_fee/paid — never status/banner/confirmation.state alone.\n- Actor object: root `order.confirmed_by` only (not `confirmation.confirmed_by`).\n- Confirmation UI state: `confirmation.state`.\n- `awaiting_technician_response` is **technician sound flag** (customer always false).\n- Customer must never see escalation reasons; technician API may include `confirmation.escalation_reason`.\n- Types: `docs/mobile-contracts/phase01-booking-confirmation.ts`\n",
+      "item": [
+        {
+          "name": "List awaiting confirmation (sound flag)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{locale}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{technician_token}}"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/technician/orders/awaiting-confirmation",
+            "description": "Poll helper for the technician sound alert on unpaid-response bookings.\n\n## Who appears in `orders[]`\n- `status = assigned`\n- `inspection_payment_status = paid`\n- `accepted_at = null`\n- `confirmation.state` is `null` (legacy) **or** `awaiting_technician`\n- Excluded once `confirmed` or `escalated_to_company` (sound must stop)\n\n## Envelope fields\n| Field | Meaning |\n|---|---|\n| `count` | Number of bookings still waiting on this technician |\n| `awaiting_technician_response` | Top-level sound flag (`count > 0`) |\n| `orders` | Full `OrderResource` list (plain array, **not** `{data:[...]}`) |\n| `orders[].can_accept` | `true` while assigned & unaccepted (use POST `/confirm`) |\n| `orders[].can_escalate_to_company` | `true` while awaiting technician response |\n| `orders[].confirmation.state` | `awaiting_technician` / `confirmed` / `escalated_to_company` |\n| `orders[].confirmation.waiting_seconds` | Seconds since `assigned_at` (app clock) |\n| `orders[].confirmation.response_deadline_minutes` | Technician accept SLA (company setting, default **5**) |\n| `orders[].confirmation.response_deadline_at` | `assigned_at + response_deadline_minutes` (ISO-8601) |\n| `orders[].confirmation.company_processing_deadline_minutes` | Company SLA after escalate/breach (default **15**) |\n| `orders[].confirmation.company_processing_deadline_at` | Set after escalate / accept-SLA breach; else `null` |\n\n## Empty list\nAlways **HTTP 200**:\n```json\n{ \"count\": 0, \"awaiting_technician_response\": false, \"orders\": [] }\n```\nNever 500 when there is nothing to confirm.\n\n## Timezone / defaults\nDeadlines use server Carbon timestamps (stored UTC; ISO-8601 with offset). SLA minutes come from settings `technician_accept_sla_minutes` (default 5) and `company_confirmation_sla_minutes` (default 15) via `config(app.timezone)` only when formatting display labels elsewhere.\n\n## Auth\nBearer technician Sanctum token. Non-technician → 403.\n\n## Related\n- Confirm: `POST /api/v1/technician/orders/{id}/confirm`\n- Escalate: `POST /api/v1/technician/orders/{id}/escalate-to-company` (`reason` required, min 3)\n- Do **not** use `PATCH .../status` with `accepted` while awaiting (422)\n"
+          },
+          "response": [
+            {
+              "name": "Empty list (always 200)",
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"count\": 0,\n  \"awaiting_technician_response\": false,\n  \"orders\": []\n}"
+            },
+            {
+              "name": "Awaiting one booking",
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"count\": 1,\n  \"awaiting_technician_response\": true,\n  \"orders\": [\n    {\n      \"id\": 101,\n      \"order_number\": \"101\",\n      \"status\": \"assigned\",\n      \"status_label\": \"Awaiting booking confirmation\",\n      \"status_group\": \"waiting\",\n      \"confirmation\": {\n        \"state\": \"awaiting_technician\",\n        \"state_label\": \"Awaiting technician confirmation\",\n        \"escalation_status\": \"none\",\n        \"escalation_status_label\": \"None\",\n        \"escalated_at\": null,\n        \"escalation_reason\": null,\n        \"escalation_handled_at\": null,\n        \"platform_escalated_at\": null,\n        \"confirmed_by_role\": null,\n        \"confirmed_by_role_label\": null,\n        \"confirmation_response_seconds\": null,\n        \"waiting_seconds\": 120,\n        \"response_deadline_minutes\": 5,\n        \"response_deadline_at\": \"2026-12-10T10:05:00+00:00\",\n        \"company_processing_deadline_minutes\": 15,\n        \"company_processing_deadline_at\": null\n      },\n      \"awaiting_technician_response\": true,\n      \"confirmed_by\": null,\n      \"can_accept\": true,\n      \"can_escalate_to_company\": true,\n      \"inspection_payment_status\": \"paid\",\n      \"inspection_paid_at\": \"2026-12-10T10:00:00+00:00\",\n      \"assigned_at\": \"2026-12-10T10:00:00+00:00\"\n    }\n  ]\n}"
+            }
+          ]
+        },
+        {
+          "name": "Confirm booking",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{locale}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{technician_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"note\": null\n}"
+            },
+            "url": "{{base_url}}/api/v1/technician/orders/{{order_id}}/confirm",
+            "description": "Technician confirms paid assigned booking.\n\nDo **not** use `PATCH .../status` with `accepted` while awaiting confirmation (422).\n\nResponse highlights:\n- `status=accepted`\n- `confirmation.state=confirmed`\n- root `confirmed_by={id,name,role:technician}`\n- `awaiting_technician_response=false`\n- `can_escalate_to_company=false`"
+          },
+          "response": [
+            {
+              "name": "Confirmed by technician",
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"order\": {\n    \"id\": 101,\n    \"status\": \"accepted\",\n    \"confirmation\": {\n      \"state\": \"confirmed\",\n      \"escalation_status\": \"none\",\n      \"escalation_reason\": null,\n      \"confirmed_by_role\": \"technician\",\n      \"confirmed_by_role_label\": \"Technician\",\n      \"confirmation_response_seconds\": 95\n    },\n    \"awaiting_technician_response\": false,\n    \"confirmed_by\": { \"id\": 55, \"name\": \"Tech Demo\", \"role\": \"technician\" },\n    \"can_accept\": false,\n    \"can_escalate_to_company\": false,\n    \"accepted_at\": \"2026-12-10T10:05:00+00:00\",\n    \"inspection_payment_status\": \"paid\"\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Escalate to company",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{locale}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{technician_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Overlapping emergency job\"\n}"
+            },
+            "url": "{{base_url}}/api/v1/technician/orders/{{order_id}}/escalate-to-company",
+            "description": "Refer booking to company. Body requires non-empty `reason`.\n\nKeeps `status=assigned` and same `technician_id`.\nSets `confirmation.state=escalated_to_company`, `escalation_status=pending_company`.\nStops sound: `awaiting_technician_response=false`.\n\nTechnician API may still see `confirmation.escalation_reason`. Customer API always gets `null`.\n\nValidation: `reason` is required (string, min 3, max 2000). Missing/blank → **HTTP 422** with `errors.reason`."
+          },
+          "response": [
+            {
+              "name": "Escalated to company",
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"order\": {\n    \"id\": 101,\n    \"status\": \"assigned\",\n    \"confirmation\": {\n      \"state\": \"escalated_to_company\",\n      \"escalation_status\": \"pending_company\",\n      \"escalation_reason\": \"Overlapping emergency job\",\n      \"escalated_at\": \"2026-12-10T10:06:00+00:00\",\n      \"confirmed_by_role\": null\n    },\n    \"awaiting_technician_response\": false,\n    \"confirmed_by\": null,\n    \"can_escalate_to_company\": false,\n    \"inspection_paid_banner\": {\n      \"tone\": \"warning\",\n      \"badge\": \"Company follow-up\"\n    }\n  }\n}"
+            },
+            {
+              "name": "Validation: reason required",
+              "status": "Unprocessable Entity",
+              "code": 422,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"message\": \"The reason field is required.\",\n  \"errors\": {\n    \"reason\": [\n      \"The reason field is required.\"\n    ]\n  }\n}"
+            }
+          ]
         }
       ]
     },
@@ -718,7 +877,7 @@
               }
             ],
             "url": "{{base_url}}/api/v1/technician/orders/{{order_id}}",
-            "description": "Full detail. Response wrapper: `{ \"order\": { ... } }` (not top-level `data`).\n\nIncludes `customer_address` (same object as list; `null` if missing).\n\nAdds on top of list fields:\n- `service_problem`\n- `items`, `payments`\n- `status_histories` (timeline)\n- `intake_answers`\n- `custom_problem_text`, `customer_notes`\n- Schedule: `scheduled_at`, `estimated_duration_minutes`, `schedule_note`, `schedule_summary`, `is_schedule_manual`, `can_update_schedule`, `schedule_updated_by`\n\nDo **not** show account `estimated_job_duration_minutes` as this order's appointment."
+            "description": "Full detail. Response wrapper: `{ \"order\": { ... } }` (not top-level `data`).\n\nIncludes `customer_address` (same object as list; `null` if missing).\n\nAdds on top of list fields:\n- `service_problem`\n- `items`, `payments`\n- `status_histories` (timeline)\n- `intake_answers`\n- `custom_problem_text`, `customer_notes`\n- Schedule: `scheduled_at`, `estimated_duration_minutes`, `schedule_note`, `schedule_summary`, `is_schedule_manual`, `can_update_schedule`, `schedule_updated_by`\n\nDo **not** show account `estimated_job_duration_minutes` as this order's appointment.\n\n## Phase 01 confirmation fields\n- root `confirmed_by` object `{id,name,role}` (authoritative actor)\n- `confirmation.*` state machine + deadlines\n- `awaiting_technician_response`, `can_escalate_to_company`\n- Trusted paid fields: `inspection_payment_status`, `inspection_paid_at` (not status alone)\n"
           },
           "response": [
             {
@@ -859,7 +1018,7 @@
               "raw": "{\n  \"status\": \"accepted\",\n  \"estimated_duration_minutes\": 90,\n  \"note\": \"Accepted from Postman\"\n}"
             },
             "url": "{{base_url}}/api/v1/technician/orders/{{order_id}}/status",
-            "description": "When `can_accept=true` (`status=assigned`).\n\nBody:\n- `status` (required): `accepted`\n- `estimated_duration_minutes` (optional, 1–10080): sets **this order's** duration and recalculates queue `scheduled_at` values\n- `note` (optional)\n\nAfter success: `can_accept=false`, `can_start_trip=true`, `status_group=waiting`."
+            "description": "LEGACY path. While `status=assigned` and booking awaits confirmation, `PATCH .../status` with `accepted` or `cancelled` returns **422**. Use `POST .../confirm` or `POST .../escalate-to-company` (Phase 01 folder)."
           }
         },
         {

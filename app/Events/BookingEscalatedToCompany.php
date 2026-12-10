@@ -49,6 +49,8 @@ class BookingEscalatedToCompany implements ShouldBroadcast
     {
         $order = $this->order;
 
+        // Shared payload across company/technician/customer/order channels —
+        // never include the internal escalation_reason (customer can subscribe).
         return [
             'order_id' => $order->getKey(),
             'order_ulid' => $order->ulid,
@@ -59,7 +61,6 @@ class BookingEscalatedToCompany implements ShouldBroadcast
             'confirmation_state' => $order->confirmation_state?->value,
             'escalation_status' => $order->escalation_status?->value,
             'escalated_at' => $order->escalated_at?->toIso8601String(),
-            'escalation_reason' => $order->escalation_reason,
             'awaiting_technician_response' => false,
         ];
     }

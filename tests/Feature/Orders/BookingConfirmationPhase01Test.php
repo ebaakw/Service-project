@@ -15,6 +15,8 @@ use App\Enums\SubscriptionStatus;
 use App\Enums\TechnicianReviewStatus;
 use App\Enums\UserStatus;
 use App\Enums\UserType;
+use App\Events\BookingConfirmed;
+use App\Events\BookingEscalatedToCompany;
 use App\Models\Company;
 use App\Models\CompanyMember;
 use App\Models\Customer;
@@ -27,11 +29,14 @@ use App\Models\ServiceCategory;
 use App\Models\Technician;
 use App\Models\User;
 use App\Notifications\OrderAssignedToTechnician;
+use App\Notifications\OrderAwaitingCompanyConfirmation;
+use App\Notifications\OrderStatusForCustomer;
 use App\Services\Orders\BookingConfirmationService;
 use App\Services\Payments\PaymentProcessingService;
 use App\Services\Settings\SettingsService;
 use Database\Seeders\PermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Validation\ValidationException;
@@ -128,6 +133,57 @@ class BookingConfirmationPhase01Test extends TestCase
         );
     }
 
+    public function test_awaiting_confirmation_list_returns_200_when_empty(): void
+    {
+        $ctx = $this->seedAssignedOrder();
+        $ctx['order']->forceFill([
+            'status' => OrderStatus::Accepted,
+            'accepted_at' => now(),
+            'confirmation_state' => BookingConfirmationState::Confirmed,
+        ])->save();
+
+        Sanctum::actingAs($ctx['technicianUser']);
+
+        $this->getJson('/api/v1/technician/orders/awaiting-confirmation')
+            ->assertOk()
+            ->assertJsonPath('count', 0)
+            ->assertJsonPath('awaiting_technician_response', false)
+            ->assertJsonPath('orders', []);
+    }
+
+    public function test_awaiting_confirmation_list_includes_assigned_unconfirmed_orders(): void
+    {
+        $ctx = $this->seedAssignedOrder();
+        Sanctum::actingAs($ctx['technicianUser']);
+
+        $response = $this->getJson('/api/v1/technician/orders/awaiting-confirmation')
+            ->assertOk()
+            ->assertJsonPath('count', 1)
+            ->assertJsonPath('awaiting_technician_response', true)
+            ->assertJsonPath('orders.0.id', $ctx['order']->getKey())
+            ->assertJsonPath('orders.0.status', 'assigned')
+            ->assertJsonPath('orders.0.can_accept', true)
+            ->assertJsonPath('orders.0.can_escalate_to_company', true)
+            ->assertJsonPath('orders.0.awaiting_technician_response', true)
+            ->assertJsonPath('orders.0.confirmation.state', 'awaiting_technician');
+
+        $this->assertIsInt($response->json('orders.0.confirmation.waiting_seconds'));
+        $this->assertIsInt($response->json('orders.0.confirmation.response_deadline_minutes'));
+        $this->assertNotEmpty($response->json('orders.0.confirmation.response_deadline_at'));
+        $this->assertIsInt($response->json('orders.0.confirmation.company_processing_deadline_minutes'));
+
+        // Escalated bookings leave the sound-alert list.
+        $this->postJson('/api/v1/technician/orders/'.$ctx['order']->getKey().'/escalate-to-company', [
+            'reason' => 'Overlapping emergency job',
+        ])->assertOk();
+
+        $this->getJson('/api/v1/technician/orders/awaiting-confirmation')
+            ->assertOk()
+            ->assertJsonPath('count', 0)
+            ->assertJsonPath('awaiting_technician_response', false)
+            ->assertJsonPath('orders', []);
+    }
+
     public function test_technician_can_confirm_booking_and_records_identity(): void
     {
         $ctx = $this->seedAssignedOrder();
@@ -181,12 +237,156 @@ class BookingConfirmationPhase01Test extends TestCase
             ->assertJsonPath('order.status', 'assigned')
             ->assertJsonPath('order.confirmation.state', 'escalated_to_company')
             ->assertJsonPath('order.confirmation.escalation_status', 'pending_company')
+            ->assertJsonPath('order.confirmation.escalation_reason', 'Overlapping emergency job')
             ->assertJsonPath('order.awaiting_technician_response', false)
             ->assertJsonPath('order.can_escalate_to_company', false);
 
         $order = $ctx['order']->fresh();
         $this->assertSame($ctx['technician']->getKey(), $order->technician_id);
         $this->assertFalse(app(BookingConfirmationService::class)->isAwaitingTechnicianResponse($order));
+    }
+
+    public function test_customer_never_sees_internal_escalation_reason_via_api(): void
+    {
+        Notification::fake();
+        $ctx = $this->seedAssignedOrder();
+        $customerUser = $ctx['customer']->user;
+        $this->assertNotNull($customerUser);
+
+        Sanctum::actingAs($ctx['technicianUser']);
+        $this->postJson('/api/v1/technician/orders/'.$ctx['order']->getKey().'/escalate-to-company', [
+            'reason' => 'Overlapping emergency job',
+        ])->assertOk();
+
+        Sanctum::actingAs($customerUser);
+        $response = $this->getJson('/api/v1/customer/orders/'.$ctx['order']->getKey())
+            ->assertOk()
+            ->assertJsonPath('order.confirmation.state', 'escalated_to_company')
+            ->assertJsonPath('order.confirmation.escalation_status', 'pending_company')
+            ->assertJsonPath('order.confirmation.escalation_reason', null)
+            ->assertJsonPath('order.awaiting_technician_response', false)
+            ->assertJsonMissingPath('order.confirmation.confirmed_by');
+
+        $histories = collect($response->json('order.status_histories') ?? []);
+        foreach ($histories as $history) {
+            $note = (string) ($history['note'] ?? '');
+            $this->assertStringNotContainsString(
+                'Overlapping emergency job',
+                $note,
+                'Customer status history must not expose the internal escalation reason.',
+            );
+        }
+
+        $payload = (new BookingEscalatedToCompany($ctx['order']->fresh()))->broadcastWith();
+        $this->assertArrayNotHasKey('escalation_reason', $payload);
+    }
+
+    public function test_customer_contract_uses_trusted_paid_fields_and_root_confirmed_by(): void
+    {
+        Notification::fake();
+        Event::fake([BookingConfirmed::class, BookingEscalatedToCompany::class]);
+
+        $ctx = $this->seedAssignedOrder();
+        $customerUser = $ctx['customer']->user;
+        $this->assertNotNull($customerUser);
+
+        Payment::query()->create([
+            'order_id' => $ctx['order']->getKey(),
+            'customer_id' => $ctx['customer']->getKey(),
+            'company_id' => $ctx['company']->getKey(),
+            'payment_type' => PaymentType::InspectionFee,
+            'payment_status' => PaymentStatus::Paid,
+            'provider' => 'fake',
+            'amount' => $ctx['order']->inspection_fee,
+            'currency' => 'KWD',
+            'paid_at' => now(),
+        ]);
+        $ctx['order']->forceFill(['inspection_paid_at' => now()])->save();
+
+        Sanctum::actingAs($customerUser);
+
+        // awaiting_technician — customer must not use sound flag; payment via trusted fields only.
+        $awaiting = $this->getJson('/api/v1/customer/orders/'.$ctx['order']->getKey())
+            ->assertOk()
+            ->assertJsonPath('order.inspection_payment_status', 'paid')
+            ->assertJsonPath('order.awaiting_technician_response', false)
+            ->assertJsonPath('order.confirmation.state', 'awaiting_technician')
+            ->assertJsonPath('order.confirmed_by', null)
+            ->assertJsonMissingPath('order.confirmation.confirmed_by');
+
+        $this->assertNotNull($awaiting->json('order.inspection_paid_at'));
+        $payments = collect($awaiting->json('order.payments') ?? []);
+        $this->assertTrue(
+            $payments->contains(
+                static fn (array $payment): bool => ($payment['payment_type'] ?? null) === 'inspection_fee'
+                    && ($payment['payment_status'] ?? null) === 'paid'
+            ),
+            'Customer order must expose a paid inspection_fee payment row.',
+        );
+
+        Sanctum::actingAs($ctx['technicianUser']);
+        $this->postJson('/api/v1/technician/orders/'.$ctx['order']->getKey().'/escalate-to-company', [
+            'reason' => 'Internal capacity conflict',
+        ])->assertOk();
+
+        Event::assertDispatched(BookingEscalatedToCompany::class, function (BookingEscalatedToCompany $event) use ($ctx): bool {
+            $names = array_map(static fn ($channel): string => $channel->name, $event->broadcastOn());
+
+            return in_array('private-customer.'.$ctx['customer']->getKey(), $names, true)
+                && in_array('private-order.'.$ctx['order']->getKey(), $names, true)
+                && $event->broadcastAs() === 'booking.escalated-to-company'
+                && ! array_key_exists('escalation_reason', $event->broadcastWith());
+        });
+
+        Notification::assertSentTo($customerUser, OrderAwaitingCompanyConfirmation::class, function ($notification) use ($customerUser): bool {
+            $fcm = $notification->toFcm($customerUser);
+
+            return ($fcm['data']['type'] ?? null) === 'booking_awaiting_company_confirmation'
+                && ! array_key_exists('escalation_reason', $fcm['data']);
+        });
+
+        Sanctum::actingAs($customerUser);
+        $this->getJson('/api/v1/customer/orders/'.$ctx['order']->getKey())
+            ->assertOk()
+            ->assertJsonPath('order.confirmation.state', 'escalated_to_company')
+            ->assertJsonPath('order.confirmation.escalation_reason', null)
+            ->assertJsonPath('order.awaiting_technician_response', false)
+            ->assertJsonPath('order.inspection_payment_status', 'paid');
+
+        Sanctum::actingAs($ctx['technicianUser']);
+        Notification::fake();
+        Event::fake([BookingConfirmed::class]);
+
+        $this->postJson('/api/v1/technician/orders/'.$ctx['order']->getKey().'/confirm')
+            ->assertOk()
+            ->assertJsonPath('order.confirmed_by.id', $ctx['technicianUser']->getKey())
+            ->assertJsonPath('order.confirmed_by.role', 'technician')
+            ->assertJsonMissingPath('order.confirmation.confirmed_by');
+
+        Event::assertDispatched(BookingConfirmed::class, function (BookingConfirmed $event) use ($ctx): bool {
+            $names = array_map(static fn ($channel): string => $channel->name, $event->broadcastOn());
+
+            return in_array('private-customer.'.$ctx['customer']->getKey(), $names, true)
+                && in_array('private-order.'.$ctx['order']->getKey(), $names, true)
+                && $event->broadcastAs() === 'booking.confirmed';
+        });
+
+        Notification::assertSentTo($customerUser, OrderStatusForCustomer::class, function ($notification) use ($customerUser): bool {
+            $fcm = $notification->toFcm($customerUser);
+
+            return ($fcm['data']['type'] ?? null) === 'order_status'
+                && ($fcm['data']['new_status'] ?? null) === 'accepted';
+        });
+
+        Sanctum::actingAs($customerUser);
+        $this->getJson('/api/v1/customer/orders/'.$ctx['order']->getKey())
+            ->assertOk()
+            ->assertJsonPath('order.confirmation.state', 'confirmed')
+            ->assertJsonPath('order.confirmed_by.id', $ctx['technicianUser']->getKey())
+            ->assertJsonPath('order.confirmed_by.role', 'technician')
+            ->assertJsonPath('order.awaiting_technician_response', false)
+            ->assertJsonMissingPath('order.confirmation.confirmed_by')
+            ->assertJsonPath('order.inspection_payment_status', 'paid');
     }
 
     public function test_company_can_confirm_on_behalf_of_technician_and_stops_awaiting_flag(): void

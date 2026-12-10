@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
     "name": "Services Mobile API v1",
-    "description": "# Services Mobile API (v1)\n\nSource of truth: `routes/api.php` under `/api/v1`.\n\n## Apps\n- **Customer app**: guest browse (home/catalog/search) + register/login for orders/payments/profile\n- **Technician app**: login only (no register; created from Platform/Company admin), offers, order status, items\n- **Public**: banners, companies (+ reviews), portfolio-projects browse/details, company technicians/price-list, CMS pages (no auth; optional Bearer on company show/technicians for is_favorite)\n\n## Auth\n- Laravel Sanctum Bearer token\n- Customer login/register returns `{ token, token_type: \"Bearer\", user, customer }`\n- Technician login returns `{ token, token_type: \"Bearer\", user, technician }`\n- **Auth-optional (guest OK):** `GET /customer/home`, `/search`, `/service-categories` (+ children / problems / intake-fields), `/available-technicians`, `/booking-preview` — valid Bearer enriches home/favorite fields; missing token still returns 200\n- **Auth required:** profile, notifications, addresses, favorite-technicians, favorite-companies, orders, pay-*, invoice, devices, feedback, complaints — `Authorization: Bearer {{customer_token}}` or `{{technician_token}}`\n\n## Locale\n- Query `?locale=ar|en` or header `Accept-Language: {{locale}}`\n- Middleware: `SetApiLocale`\n\n## Response shape\n- API Resources typically have **no** top-level `data` wrapper (`JsonResource::withoutWrapping`)\n- Paginated lists may still use Laravel pagination keys (`data`, `links`, `meta`) depending on endpoint\n\n## Favorites (technicians + companies)\n- Technicians: `GET/POST/DELETE /customer/favorite-technicians` (auth required)\n- Companies: `GET/POST/DELETE /customer/favorite-companies` (auth required) — powers company page heart icon\n- `GET /public/companies/{id}` is auth-optional: `is_favorite` is false for guests, real value with Bearer customer\n- `GET /customer/available-technicians?service_category_id=&lat=&lng=&filter=available|all|favorites`\n  - Response fields: `rating_average`, `rating_count`, `availability_status`, `distance_km`, `is_favorite`, `user.avatar_url`, `company.display_name`\n- **No ETA fields from API** (neither company show nor technicians) — mobile keeps fallback e.g. \"15 - 25 دقيقة\" / derives minutes from `distance_km`\n- **No `cover_url`** on Company model/API currently\n\n## Typical customer flow\n1. GET /customer/home (guest) → browse catalog/search\n2. GET /service-categories (roots) → /{id}/children (subtypes; empty skips) → /{leaf_id}/problems → intake-fields\n3. GET /available-technicians?service_category_id={leaf_id}&filter=available|all|favorites (technician linked to root covers children)\n4. GET /booking-preview?technician_id=&service_category_id= (guest OK: technician card + company discount + price list + inspection_fee)\n5. POST /customer/register or /login → save token (needed before create order / favorites mutation / pay)\n6. POST /favorite-technicians/{id} or /favorite-companies/{id} (optional heart)\n7. POST /addresses (if needed)\n8. POST /orders\n9. Pay placeholders / invoice (auth required)\n\n## Typical technician flow\n1. POST /technician/login → save token\n2. PATCH /availability, PATCH /location\n3. GET /order-offers → accept/reject\n4. PATCH /orders/{id}/status + manage items\n\n## Controllers\n`app/Http/Controllers/Api/V1/{Public,Customer,Technician}/`\n",
+    "description": "# Services Mobile API (v1)\n\nSource of truth: `routes/api.php` under `/api/v1`.\n\n## Apps\n- **Customer app**: guest browse (home/catalog/search) + register/login for orders/payments/profile\n- **Technician app**: login only (no register; created from Platform/Company admin), offers, order status, items\n- **Public**: banners, companies (+ reviews), portfolio-projects browse/details, company technicians/price-list, CMS pages (no auth; optional Bearer on company show/technicians for is_favorite)\n\n## Auth\n- Laravel Sanctum Bearer token\n- Customer login/register returns `{ token, token_type: \"Bearer\", user, customer }`\n- Technician login returns `{ token, token_type: \"Bearer\", user, technician }`\n- **Auth-optional (guest OK):** `GET /customer/home`, `/search`, `/service-categories` (+ children / problems / intake-fields), `/available-technicians`, `/booking-preview` — valid Bearer enriches home/favorite fields; missing token still returns 200\n- **Auth required:** profile, notifications, addresses, favorite-technicians, favorite-companies, orders, pay-*, invoice, devices, feedback, complaints — `Authorization: Bearer {{customer_token}}` or `{{technician_token}}`\n\n## Locale\n- Query `?locale=ar|en` or header `Accept-Language: {{locale}}`\n- Middleware: `SetApiLocale`\n\n## Response shape\n- API Resources typically have **no** top-level `data` wrapper (`JsonResource::withoutWrapping`)\n- Paginated lists may still use Laravel pagination keys (`data`, `links`, `meta`) depending on endpoint\n\n## Favorites (technicians + companies)\n- Technicians: `GET/POST/DELETE /customer/favorite-technicians` (auth required)\n- Companies: `GET/POST/DELETE /customer/favorite-companies` (auth required) — powers company page heart icon\n- `GET /public/companies/{id}` is auth-optional: `is_favorite` is false for guests, real value with Bearer customer\n- `GET /customer/available-technicians?service_category_id=&lat=&lng=&filter=available|all|favorites`\n  - Response fields: `rating_average`, `rating_count`, `availability_status`, `distance_km`, `is_favorite`, `user.avatar_url`, `company.display_name`\n- **No ETA fields from API** (neither company show nor technicians) — mobile keeps fallback e.g. \"15 - 25 دقيقة\" / derives minutes from `distance_km`\n- **No `cover_url`** on Company model/API currently\n\n## Typical customer flow\n1. GET /customer/home (guest) → browse catalog/search\n2. GET /service-categories (roots) → /{id}/children (subtypes; empty skips) → /{leaf_id}/problems → intake-fields\n3. GET /available-technicians?service_category_id={leaf_id}&filter=available|all|favorites (technician linked to root covers children)\n4. GET /booking-preview?technician_id=&service_category_id= (guest OK: technician card + company discount + price list + inspection_fee)\n5. POST /customer/register or /login → save token (needed before create order / favorites mutation / pay)\n6. POST /favorite-technicians/{id} or /favorite-companies/{id} (optional heart)\n7. POST /addresses (if needed)\n8. POST /orders\n9. Pay placeholders / invoice (auth required)\n\n## Typical technician flow\n1. POST /technician/login → save token\n2. PATCH /availability, PATCH /location\n3. GET /order-offers → accept/reject\n4. PATCH /orders/{id}/status + manage items\n\n## Controllers\n`app/Http/Controllers/Api/V1/{Public,Customer,Technician}/`\n\n\n## Phase 01 — Booking confirmation (customer contracts)\n\nFinal Backend contract for the **customer app**. Types: `docs/mobile-contracts/phase01-booking-confirmation.ts`.\n\n### 1) Inspection fee paid — trusted fields ONLY\nProve payment with:\n- `inspection_payment_status === \"paid\"`\n- `inspection_paid_at` (ISO8601, non-null)\n- `payments[]` where `payment_type=inspection_fee` AND `payment_status=paid`\n\nDo **NOT** prove payment from:\n- `confirmation.state`\n- `inspection_paid_banner.show`\n- `status` alone\n\n### 2) `confirmed_by` location\n- Correct actor object: **`order.confirmed_by`** → `{ id, name, role }`\n- There is **no** `order.confirmation.confirmed_by`\n- `order.confirmation.confirmed_by_role` is a role mirror only\n\n### 3) Booking confirmation UI\nUse **`confirmation.state`** only:\n- `awaiting_technician` | `escalated_to_company` | `confirmed`\n\n### 4) Customer Realtime (Reverb)\nChannels: `private-customer.{customer_id}`, `private-order.{order_id}`\nEvents to handle:\n- `booking.confirmed`\n- `booking.escalated-to-company` (payload never includes `escalation_reason`)\n\n### 5) Customer FCM\n- `booking_awaiting_company_confirmation` → `{ type, order_id }` (no reason)\n- `order_status` with `new_status=accepted` after confirm\n\n### 6) `awaiting_technician_response`\nAlways **`false`** for customer viewers. Ignore it in the customer app (technician sound flag only).\n\n### 7) Internal escalation reasons\nNever display to customer. API returns `confirmation.escalation_reason: null`; realtime/FCM omit the reason; history notes are sanitized.\n",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -2589,7 +2589,7 @@
                 "{{order_id}}"
               ]
             },
-            "description": "Order detail includes schedule fields: `scheduled_at`, `estimated_duration_minutes`, `schedule_note`, `schedule_summary`, `can_update_schedule`, `is_schedule_manual`. Use these for the appointment block — not the technician account default duration.\n\nAlso: scheduled_at_relative_label and schedule_summary prefer relative day (اليوم/غدًا/بعد غد).",
+            "description": "Customer order detail. Wrapper: `{ \"order\": { ... } }`.\n\n## Phase 01 customer contract (final)\n1. **Paid proof only:** `inspection_payment_status===\"paid\"` + `inspection_paid_at` + `payments[]` (`payment_type=inspection_fee` & `payment_status=paid`). Do not use `confirmation.state`, `inspection_paid_banner.show`, or `status` to prove payment.\n2. **Actor:** `order.confirmed_by` only (not under `confirmation`).\n3. **Confirmation UI:** `confirmation.state` only.\n4. **Realtime:** subscribe `private-customer.{id}` + `private-order.{id}` for `booking.confirmed` and `booking.escalated-to-company`.\n5. **FCM:** `booking_awaiting_company_confirmation`; `order_status` with `new_status=accepted`.\n6. **Ignore** `awaiting_technician_response` (always false for customer).\n7. **Never show** internal escalation reasons (`escalation_reason` is null).\n",
             "auth": {
               "type": "bearer",
               "bearer": [
@@ -2601,7 +2601,47 @@
               ]
             }
           },
-          "response": []
+          "response": [
+            {
+              "name": "Awaiting technician (customer)",
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"order\": {\n    \"id\": 101,\n    \"status\": \"assigned\",\n    \"inspection_payment_status\": \"paid\",\n    \"inspection_paid_at\": \"2026-12-10T10:00:00+00:00\",\n    \"confirmation\": {\n      \"state\": \"awaiting_technician\",\n      \"state_label\": \"Awaiting technician confirmation\",\n      \"escalation_status\": \"none\",\n      \"escalation_reason\": null,\n      \"confirmed_by_role\": null,\n      \"waiting_seconds\": 120,\n      \"response_deadline_minutes\": 10\n    },\n    \"awaiting_technician_response\": false,\n    \"confirmed_by\": null,\n    \"can_escalate_to_company\": false,\n    \"inspection_paid_banner\": {\n      \"show\": true,\n      \"tone\": \"info\",\n      \"icon\": \"clock\",\n      \"title\": \"Awaiting booking confirmation\",\n      \"message\": \"The technician has been notified and a provisional slot was reserved. We will update you once the booking is confirmed.\",\n      \"badge\": \"Awaiting confirmation\"\n    }\n  }\n}"
+            },
+            {
+              "name": "Escalated to company (customer — no reason)",
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"order\": {\n    \"id\": 101,\n    \"status\": \"assigned\",\n    \"inspection_payment_status\": \"paid\",\n    \"confirmation\": {\n      \"state\": \"escalated_to_company\",\n      \"escalation_status\": \"pending_company\",\n      \"escalation_reason\": null,\n      \"escalated_at\": \"2026-12-10T10:06:00+00:00\",\n      \"confirmed_by_role\": null\n    },\n    \"awaiting_technician_response\": false,\n    \"confirmed_by\": null,\n    \"inspection_paid_banner\": {\n      \"show\": true,\n      \"tone\": \"warning\",\n      \"icon\": \"building\",\n      \"title\": \"Company is confirming your booking\",\n      \"badge\": \"Company follow-up\"\n    }\n  }\n}"
+            },
+            {
+              "name": "Confirmed (customer)",
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"order\": {\n    \"id\": 101,\n    \"status\": \"accepted\",\n    \"inspection_payment_status\": \"paid\",\n    \"confirmation\": {\n      \"state\": \"confirmed\",\n      \"escalation_status\": \"none\",\n      \"escalation_reason\": null,\n      \"confirmed_by_role\": \"technician\",\n      \"confirmed_by_role_label\": \"Technician\",\n      \"confirmation_response_seconds\": 95\n    },\n    \"awaiting_technician_response\": false,\n    \"confirmed_by\": { \"id\": 55, \"name\": \"Tech Demo\", \"role\": \"technician\" },\n    \"accepted_at\": \"2026-12-10T10:05:00+00:00\"\n  }\n}"
+            }
+          ]
         },
         {
           "name": "Update order schedule",
@@ -3844,6 +3884,110 @@
               "body": "{\n    \"order\": {\n        \"id\": 12,\n        \"order_number\": \"12\",\n        \"status\": \"accepted\",\n        \"status_label\": \"Accepted\",\n        \"status_group\": \"waiting\",\n        \"status_group_label\": \"Waiting\",\n        \"scheduled_at\": \"2026-03-10T09:30:00+00:00\",\n        \"estimated_duration_minutes\": 60,\n        \"queue_position\": 1,\n        \"customer\": {\n            \"id\": 1,\n            \"user\": {\n                \"name\": \"Customer Demo\",\n                \"phone\": \"+96550000000\"\n            }\n        },\n        \"customer_address\": {\n            \"id\": 1,\n            \"label\": \"Home\",\n            \"contact_name\": \"Saad\",\n            \"contact_phone\": \"+96550000000\",\n            \"area\": \"الفروانية\",\n            \"block\": \"1\",\n            \"street\": \"10\",\n            \"avenue\": null,\n            \"building\": \"5\",\n            \"floor\": \"2\",\n            \"apartment\": \"12\",\n            \"full_address\": \"الفروانية قطعة 1 شارع 10 مبنى 5\",\n            \"lat\": 29.2775,\n            \"lng\": 47.9586,\n            \"is_default\": true\n        },\n        \"custom_problem_text\": null,\n        \"customer_notes\": \"يرجى الاتصال قبل الوصول\",\n        \"total_amount\": \"0.000\",\n        \"can_accept\": false,\n        \"can_start_trip\": true,\n        \"items\": [],\n        \"payments\": [],\n        \"status_histories\": [],\n        \"intake_answers\": []\n    }\n}"
             }
           ]
+        },
+        {
+          "name": "List awaiting confirmation",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{locale}}"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{technician_token}}"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/technician/orders/awaiting-confirmation",
+            "description": "Phase 01 technician sound-flag list.\n\nAlways HTTP 200 — even when empty:\n`{ \"count\": 0, \"awaiting_technician_response\": false, \"orders\": [] }`\n\nIncludes only paid `assigned` bookings awaiting this technician (`confirmation.state` null|awaiting_technician).\nLeaves the list after confirm or escalate-to-company.\n\nFull field docs + examples: see **Technician-Mobile-API** → Phase 01 → List awaiting confirmation.\n"
+          },
+          "response": [
+            {
+              "name": "Empty list (always 200)",
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"count\": 0,\n  \"awaiting_technician_response\": false,\n  \"orders\": []\n}"
+            },
+            {
+              "name": "Awaiting one booking",
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"count\": 1,\n  \"awaiting_technician_response\": true,\n  \"orders\": [\n    {\n      \"id\": 101,\n      \"status\": \"assigned\",\n      \"confirmation\": {\n        \"state\": \"awaiting_technician\",\n        \"waiting_seconds\": 120,\n        \"response_deadline_minutes\": 5,\n        \"response_deadline_at\": \"2026-12-10T10:05:00+00:00\",\n        \"company_processing_deadline_minutes\": 15,\n        \"company_processing_deadline_at\": null,\n        \"escalation_reason\": null\n      },\n      \"awaiting_technician_response\": true,\n      \"can_accept\": true,\n      \"can_escalate_to_company\": true,\n      \"inspection_payment_status\": \"paid\"\n    }\n  ]\n}"
+            }
+          ]
+        },
+        {
+          "name": "Confirm booking",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{technician_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"note\": null\n}"
+            },
+            "url": "{{base_url}}/api/v1/technician/orders/{{order_id}}/confirm",
+            "description": "Phase 01 technician confirm. Prefer Technician-Mobile-API collection examples."
+          },
+          "response": []
+        },
+        {
+          "name": "Escalate to company",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{technician_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Overlapping emergency job\"\n}"
+            },
+            "url": "{{base_url}}/api/v1/technician/orders/{{order_id}}/escalate-to-company",
+            "description": "Phase 01 referral. Customer never receives reason via API/Realtime/FCM."
+          },
+          "response": []
         },
         {
           "name": "Update order status",

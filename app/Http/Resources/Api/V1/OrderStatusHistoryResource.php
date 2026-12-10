@@ -22,6 +22,11 @@ class OrderStatusHistoryResource extends JsonResource
         'technician_assigned_by_company' => 'technician_assigned_by_company',
         'force_completed' => 'force_completed',
         'final_invoice_sent' => 'final_invoice_sent',
+        'booking_confirmed_by_technician' => 'booking_confirmed_by_technician',
+        'booking_confirmed_by_company' => 'booking_confirmed_by_company',
+        'booking_confirmed_by_platform' => 'booking_confirmed_by_platform',
+        'booking_escalated_to_company' => 'booking_escalated_to_company',
+        'booking_escalated_to_platform' => 'booking_escalated_to_platform',
         'Inspection fee paid' => 'inspection_fee_paid',
         'Technician pre-selected' => 'technician_pre_selected',
         'Awaiting technician assignment' => 'awaiting_technician_assignment',
@@ -29,6 +34,16 @@ class OrderStatusHistoryResource extends JsonResource
         'Technician assigned by company' => 'technician_assigned_by_company',
         'Force completed' => 'force_completed',
         'Final invoice sent' => 'final_invoice_sent',
+    ];
+
+    /**
+     * Internal escalation notes whose free-text detail must never reach the customer app.
+     *
+     * @var list<string>
+     */
+    private const CUSTOMER_HIDDEN_DETAIL_NOTE_KEYS = [
+        'booking_escalated_to_company',
+        'booking_escalated_to_platform',
     ];
 
     /**
@@ -80,12 +95,37 @@ class OrderStatusHistoryResource extends JsonResource
             return null;
         }
 
-        $key = self::NOTE_KEYS[$note] ?? null;
-        if ($key !== null) {
-            return __('orders.history.notes.'.$key);
+        [$noteKey, $detail] = $this->splitNoteKeyAndDetail($note);
+        $mappedKey = self::NOTE_KEYS[$noteKey] ?? self::NOTE_KEYS[$note] ?? null;
+
+        if ($mappedKey !== null) {
+            $label = __('orders.history.notes.'.$mappedKey);
+            $viewer = request()->user();
+            $hideDetail = $viewer !== null
+                && $viewer->isCustomer()
+                && in_array($mappedKey, self::CUSTOMER_HIDDEN_DETAIL_NOTE_KEYS, true);
+
+            if ($detail !== null && $detail !== '' && ! $hideDetail) {
+                return $label.': '.$detail;
+            }
+
+            return $label;
         }
 
         return $note;
+    }
+
+    /**
+     * @return array{0: string, 1: string|null}
+     */
+    private function splitNoteKeyAndDetail(string $note): array
+    {
+        $parts = explode(': ', $note, 2);
+        if (count($parts) === 2 && isset(self::NOTE_KEYS[$parts[0]])) {
+            return [$parts[0], $parts[1]];
+        }
+
+        return [$note, null];
     }
 
     /**
